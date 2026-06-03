@@ -1,0 +1,1619 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>CBRE | 5-Year Savings Glidepath — Project Orion</title>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/react/18.2.0/umd/react.production.min.js"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/react-dom/18.2.0/umd/react-dom.production.min.js"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/recharts/2.12.7/Recharts.min.js"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/babel-standalone/7.23.5/babel.min.js"></script>
+  <style>
+    *, *::before, *::after { box-sizing: border-box; }
+    body { margin: 0; padding: 0; font-family: 'Inter', system-ui, sans-serif; background: #f1f5f9; }
+    input[type=range] { -webkit-appearance: none; appearance: none; height: 4px; border-radius: 2px; background: #e5e7eb; outline: none; }
+    input[type=range]::-webkit-slider-thumb { -webkit-appearance: none; width: 14px; height: 14px; border-radius: 50%; cursor: pointer; }
+    input[type=range]::-moz-range-thumb { width: 14px; height: 14px; border-radius: 50%; cursor: pointer; border: none; }
+  </style>
+</head>
+<body>
+<div id="root"></div>
+<script type="text/babel">
+const { useState, useMemo, useCallback, useRef } = React;
+const {
+  ComposedChart, Bar, Line, XAxis, YAxis, CartesianGrid,
+  Tooltip, Legend, ReferenceLine, ResponsiveContainer,
+} = Recharts;
+
+
+// Both CBRE and Client windows are FY2027–2031 (5 years, $25M/yr = $125M total)
+const YEARS   = [2027, 2028, 2029, 2030, 2031];
+const PILLARS = ["PLAN/TRANSACT", "BUILD", "OPERATE", "OPTIMIZE"];
+const CLIENT_ANNUAL_TARGET = 25; // $25M/yr
+const SCENARIO_COLORS      = ["#7c3aed", "#0369a1", "#b45309", "#be123c"];
+
+const PILLAR_COLORS = {
+  "PLAN/TRANSACT": "#1a3f6f",
+  "BUILD":         "#2e7d32",
+  "OPERATE":       "#c84b00",
+  "OPTIMIZE":      "#6a1b9a",
+};
+const PILLAR_LIGHT = {
+  "PLAN/TRANSACT": "#dbeafe",
+  "BUILD":         "#dcfce7",
+  "OPERATE":       "#fef3c7",
+  "OPTIMIZE":      "#f3e8ff",
+};
+const PILLAR_LABEL = {
+  "PLAN/TRANSACT": "Plan / Transact",
+  "BUILD":         "Build",
+  "OPERATE":       "Operate",
+  "OPTIMIZE":      "Optimize",
+};
+
+// Client proportional annual target per pillar ($25M total / yr)
+const CLIENT_PILLAR_TARGET = {
+  "PLAN/TRANSACT": 9.92,
+  "BUILD":          1.0,
+  "OPERATE":       11.9,
+  "OPTIMIZE":       2.58,
+};
+
+// Default pillar-level glidepath — used only to initialize per-initiative glidepaths
+const GLIDEPATH = {
+  "PLAN/TRANSACT": [0,    0,    0.33, 0.33, 0.34],
+  "BUILD":         [0,    0.25, 0.25, 0.25, 0.25],
+  "OPERATE":       [0.10, 0.17, 0.30, 0.23, 0.20],
+  "OPTIMIZE":      [0,    0.50, 0.50, 0,    0   ],
+};
+
+// Annual estimated baseline values — ANNUAL figures (not compounding).
+// Addressable spend per initiative is a sub-portion of the relevant pillar baseline.
+const INIT_PILLAR_BASELINES = {
+  "OPERATE":       200000000,  // Annual FM OPEX (SP + 3P)
+  "BUILD":          55000000,  // Annual CAPEX Volume
+  "PLAN/TRANSACT": 130000000,  // Estimated Annual Rents
+  "OPTIMIZE":       35000000,  // Estimated Annual Utility Spend
+};
+
+const SOURCE_INITIATIVES = [
+  { id:  4, name: "CBRE Apprentice Program",     lob:"FM",      type:"SP", pillar:"OPERATE",       srcYear:2027, baseline: 20000000, scope:0.60,   minPct:0.030, maxPct:0.050, notes:"Hard services · 60% of SP spend" },
+  { id:  5, name: "Next Gen Cleaning",            lob:"FM",      type:"3P", pillar:"OPERATE",       srcYear:2027, baseline: 33000000, scope:0.20,   minPct:0.050, maxPct:0.110, notes:"Cleaning only · 20% addressable" },
+  { id:  6, name: "Optimized Waste",              lob:"FM",      type:"3P", pillar:"OPERATE",       srcYear:2027, baseline:     66000, scope:0.0004, minPct:0.050, maxPct:0.250, notes:"Waste stream · 5% 3P addressable" },
+  { id:  7, name: "Provider Consolidation (Ph.2)",lob:"FM",      type:"3P", pillar:"OPERATE",       srcYear:2027, baseline: 33000000, scope:0.20,   minPct:0.200, maxPct:0.300, notes:"40% 3P addressable · expanded Phase 2 scope" },
+  { id:  8, name: "On-Demand Tech (Phase 2)",     lob:"FM",      type:"3P", pillar:"OPERATE",       srcYear:2027, baseline: 25000000, scope:0.15,   minPct:0.100, maxPct:0.150, notes:"Hard services · expanded Phase 2 baseline" },
+  { id:  9, name: "Cleaning & Grounds (Phase 2)", lob:"FM",      type:"3P", pillar:"OPERATE",       srcYear:2027, baseline: 28000000, scope:0.22,   minPct:0.030, maxPct:0.150, notes:"22% addressable · Phase 2 expanded scope" },
+  { id: 10, name: "Continuous Training",          lob:"FM",      type:"SP", pillar:"OPERATE",       srcYear:2027, baseline: 20000000, scope:0.60,   minPct:0.150, maxPct:0.200, notes:"Hard services · 60% of SP spend" },
+  { id: 11, name: "RCM – 3P Vendors",             lob:"FM",      type:"3P", pillar:"OPERATE",       srcYear:2028, baseline:185000000, scope:1.00,   minPct:0.0025,maxPct:0.005, notes:"Full FM baseline · 3P vendor savings" },
+  { id: 12, name: "RCM – Self-Performance",       lob:"FM",      type:"SP", pillar:"OPERATE",       srcYear:2028, baseline: 42000000, scope:0.60,   minPct:0.030, maxPct:0.050, notes:"PM labor offset · 60% of SP addressable" },
+  { id: 13, name: "Smart Solutions (Maint.)",     lob:"FM",      type:"3P", pillar:"OPERATE",       srcYear:2028, baseline: 28000000, scope:0.15,   minPct:0.030, maxPct:0.050, notes:"Maintenance only · 15% 3P addressable" },
+  { id: 14, name: "Peer Reviews & Benchmarking",  lob:"FM",      type:"GR", pillar:"OPERATE",       srcYear:2028, baseline:255000000, scope:1.00,   minPct:0.050, maxPct:0.100, notes:"Innovation & Transformation" },
+  { id: 15, name: "Supplier Renegotiations",      lob:"FM",      type:"3P", pillar:"OPERATE",       srcYear:2029, baseline:180000000, scope:1.00,   minPct:0.050, maxPct:0.060, notes:"⚠ Stretch · over contract term", stretch:true },
+  { id: 16, name: "Increase Self-Performance",    lob:"FM",      type:"3P", pillar:"OPERATE",       srcYear:2029, baseline:180000000, scope:1.00,   minPct:0.100, maxPct:0.110, notes:"⚠ Stretch · incremental self-delivery expansion", stretch:true },
+  { id: 17, name: "Smart Solutions (Energy)",     lob:"Utility", type:"3P", pillar:"OPTIMIZE",      srcYear:2028, baseline: 35000000, scope:1.00,   minPct:0.040, maxPct:0.080, notes:"Energy cost reduction via smart building technology" },
+  { id: 18, name: "Energy Management",            lob:"Utility", type:"",   pillar:"OPTIMIZE",      srcYear:2028, baseline: 35000000, scope:1.00,   minPct:0.050, maxPct:0.150, notes:"Energy cost reduction via management program" },
+  { id: 19, name: "Occupancy & Space Mgmt",       lob:"A&T",     type:"",   pillar:"PLAN/TRANSACT", srcYear:2028, baseline:300000000, scope:1.00,   minPct:0.030, maxPct:0.130, notes:"Portfolio rent + OPEX reduction from sq ft reduction" },
+  { id: 20, name: "Principal Project Mgmt",       lob:"PJM",     type:"",   pillar:"BUILD",         srcYear:2027, baseline: 55000000, scope:1.00,   minPct:0.080, maxPct:0.150, notes:"CAPEX savings / cost avoidance via CBRE PM delivery" },
+  { id: 21, name: "Asset Capital Planning",       lob:"PJM",     type:"",   pillar:"BUILD",         srcYear:2028, baseline: 55000000, scope:1.00,   minPct:0.020, maxPct:0.050, notes:"Capital asset lifecycle planning & optimization" },
+];
+
+// ── Helpers ───────────────────────────────────────────────
+const fmtM = (v) => {
+  if (v == null || isNaN(v)) return "—";
+  const m = v / 1000000;
+  if (Math.abs(m) < 0.01) return "<$0.1M";
+  if (Math.abs(m) < 1)    return `$${(m * 1000).toFixed(0)}K`;
+  return `$${Math.abs(m) >= 100 ? m.toFixed(0) : m.toFixed(1)}M`;
+};
+const pctFmt = (v) => `${(v * 100).toFixed(v < 0.01 ? 2 : 1)}%`;
+
+// ── Gap solver helpers ─────────────────────────────────────
+function calcYearSavings(yi, pcts, activeMap, addrMap, glideMap, delayMap) {
+  return SOURCE_INITIATIVES.reduce((sum, i) => {
+    if (!activeMap[i.id]) return sum;
+    const d  = delayMap[i.pillar] ?? 0;
+    const gi = yi - d;
+    const gp = gi >= 0 && gi < glideMap[i.id].length ? (glideMap[i.id][gi] ?? 0) : 0;
+    return sum + (addrMap[i.id] / 1e6) * pcts[i.id] * gp;
+  }, 0);
+}
+
+function runSolver(userPcts, active, initAddressable, initGlidepath, delay) {
+  let pcts = { ...userPcts };
+  for (let pass = 0; pass < 80; pass++) {
+    let worstYi = -1, worstGap = 0;
+    YEARS.forEach((_, yi) => {
+      const savings = calcYearSavings(yi, pcts, active, initAddressable, initGlidepath, delay);
+      const gap = CLIENT_ANNUAL_TARGET - savings;
+      if (gap > worstGap) { worstGap = gap; worstYi = yi; }
+    });
+    if (worstGap <= 0.05 || worstYi < 0) break;
+
+    const contributors = SOURCE_INITIATIVES.filter(i => {
+      if (!active[i.id]) return false;
+      const d  = delay[i.pillar] ?? 0;
+      const gi = worstYi - d;
+      const gp = gi >= 0 && gi < initGlidepath[i.id].length ? (initGlidepath[i.id][gi] ?? 0) : 0;
+      return gp > 0 && pcts[i.id] < i.maxPct;
+    });
+    const totalHeadroom = contributors.reduce((s, i) => {
+      const d  = delay[i.pillar] ?? 0;
+      const gi = worstYi - d;
+      const gp = gi >= 0 && gi < initGlidepath[i.id].length ? (initGlidepath[i.id][gi] ?? 0) : 0;
+      return s + (initAddressable[i.id] / 1e6) * (i.maxPct - pcts[i.id]) * gp;
+    }, 0);
+    if (totalHeadroom <= 0) break;
+    const fraction = Math.min(1, worstGap / totalHeadroom);
+    contributors.forEach(i => {
+      const newPct = Math.min(i.maxPct, pcts[i.id] + fraction * (i.maxPct - pcts[i.id]));
+      if (newPct > pcts[i.id] + 0.00001) pcts = { ...pcts, [i.id]: newPct };
+    });
+  }
+  return pcts;
+}
+
+// ── Pillar tooltip ────────────────────────────────────────
+function PillarTooltip({ active, payload, label, pillar, target }) {
+  if (!active || !payload?.length) return null;
+  const cbre = payload.find(p => p.dataKey === "cbre")?.value ?? 0;
+  const diff = cbre - target;
+  return (
+    <div style={{ background:"#fff", border:"1px solid #e5e7eb", borderRadius:8, padding:"10px 14px", fontSize:12, boxShadow:"0 4px 16px rgba(0,0,0,.12)", minWidth:200 }}>
+      <div style={{ fontWeight:800, marginBottom:6, fontSize:13 }}>{PILLAR_LABEL[pillar]} · {label}</div>
+      <div style={{ display:"flex", justifyContent:"space-between", gap:16, marginBottom:3 }}>
+        <span style={{ color:PILLAR_COLORS[pillar], fontWeight:700 }}>CBRE Proposed</span>
+        <span style={{ fontWeight:800 }}>{fmtM(cbre * 1e6)}</span>
+      </div>
+      <div style={{ display:"flex", justifyContent:"space-between", gap:16, marginBottom:6 }}>
+        <span style={{ color:"#dc2626", fontWeight:600 }}>Client Target/yr</span>
+        <span style={{ fontWeight:700 }}>{fmtM(target * 1e6)}</span>
+      </div>
+      <div style={{ borderTop:"1px solid #f3f4f6", paddingTop:5, color:diff >= 0 ? "#047857" : "#dc2626", fontWeight:800, textAlign:"right" }}>
+        {diff >= 0 ? `▲ +${fmtM(diff * 1e6)} above` : `▼ ${fmtM(Math.abs(diff) * 1e6)} below`}
+      </div>
+    </div>
+  );
+}
+
+// ── Pillar chart ──────────────────────────────────────────
+function PillarChart({ pillar, data, target, savingsPool, baseline }) {
+  const color  = PILLAR_COLORS[pillar];
+  const light  = PILLAR_LIGHT[pillar];
+  const maxBar = Math.max(...data.map(d => d.cbre ?? 0), target);
+  const pctOfBaseline = baseline > 0 ? (savingsPool / baseline) * 100 : 0;
+  return (
+    <div style={{ background:"#fff", borderRadius:12, overflow:"hidden", border:`1.5px solid ${color}22`, boxShadow:"0 1px 6px rgba(0,0,0,.06)" }}>
+      <div style={{ background:light, padding:"11px 16px 9px", borderBottom:`2px solid ${color}25` }}>
+        <div style={{ display:"flex", justifyContent:"space-between", alignItems:"flex-start" }}>
+          <div>
+            <span style={{ background:color, color:"#fff", fontSize:10, fontWeight:800, padding:"3px 8px", borderRadius:4, letterSpacing:.8, display:"inline-block", marginBottom:5 }}>
+              {PILLAR_LABEL[pillar].toUpperCase()}
+            </span>
+            <div style={{ fontSize:10, color:"#6b7280" }}>
+              Annual baseline: <strong style={{ color:"#374151" }}>{fmtM(baseline)}</strong>
+              &nbsp;·&nbsp;Savings pool: <strong style={{ color }}>{fmtM(savingsPool)}</strong>
+              &nbsp;({pctOfBaseline.toFixed(1)}% of baseline/yr)
+            </div>
+          </div>
+          <div style={{ textAlign:"right" }}>
+            <div style={{ fontSize:9, color:"#9ca3af" }}>Client target/yr</div>
+            <div style={{ fontSize:16, fontWeight:900, color:"#dc2626" }}>{fmtM(target * 1e6)}</div>
+          </div>
+        </div>
+      </div>
+      <div style={{ padding:"10px 6px 2px" }}>
+        <ResponsiveContainer width="100%" height={180}>
+          <ComposedChart data={data} margin={{ top:14, right:28, left:-10, bottom:4 }}>
+            <CartesianGrid strokeDasharray="3 3" stroke="#f3f4f6" vertical={false} />
+            <XAxis dataKey="yr" tick={{ fontSize:12, fontWeight:700 }} axisLine={false} tickLine={false} />
+            <YAxis tick={{ fontSize:9 }} tickFormatter={v => `$${v}M`} axisLine={false} tickLine={false}
+              domain={[0, Math.ceil(Math.max(maxBar * 1.25, target * 1.5) / 2) * 2]} width={34} />
+            <Tooltip content={(props) => <PillarTooltip {...props} pillar={pillar} target={target} />} />
+            <Bar dataKey="cbre" name="CBRE Proposed" fill={color} radius={[5,5,0,0]} maxBarSize={48}
+              label={{ position:"top", formatter:v => v > 0.05 ? fmtM(v * 1e6) : "", fontSize:9, fontWeight:700, fill:color }} />
+            <Line dataKey="target" name="Client Target" stroke="#dc2626" strokeWidth={2} strokeDasharray="6 3" dot={false} activeDot={false} />
+          </ComposedChart>
+        </ResponsiveContainer>
+      </div>
+      <div style={{ display:"flex", borderTop:`1px solid ${color}18`, fontSize:10 }}>
+        {data.map((d, i) => {
+          const diff = d.cbre - target;
+          const ok   = diff >= 0;
+          return (
+            <div key={d.yr} style={{ flex:1, textAlign:"center", padding:"5px 2px",
+              background: ok ? "#f0fdf4" : "#fef2f2",
+              borderRight: i < data.length - 1 ? "1px solid #f3f4f6" : "none",
+            }}>
+              <div style={{ fontWeight:700, color:"#374151" }}>{d.yr}</div>
+              <div style={{ fontWeight:800, fontSize:11, color: ok ? "#047857" : "#dc2626" }}>
+                {d.cbre > 0 ? (diff >= 0 ? `+${fmtM(diff*1e6)}` : fmtM(diff*1e6)) : "—"}
+              </div>
+              <div style={{ color:"#9ca3af", fontSize:9 }}>vs target</div>
+            </div>
+          );
+        })}
+      </div>
+    </div>
+  );
+}
+
+// ── % Range Slider ────────────────────────────────────────
+function PctSlider({ init, pct, onChange, color, addressableAmt }) {
+  const savings = addressableAmt * pct;
+  return (
+    <div>
+      <div style={{ display:"flex", justifyContent:"space-between", alignItems:"center", marginBottom:3 }}>
+        <span style={{ fontSize:9, color:"#9ca3af" }}>Min {pctFmt(init.minPct)}</span>
+        <span style={{ fontSize:12, fontWeight:800, color }}>
+          {pctFmt(pct)}
+          <span style={{ fontSize:11, color:"#6b7280", fontWeight:600, marginLeft:4 }}>
+            → {fmtM(savings)}/yr
+          </span>
+        </span>
+        <span style={{ fontSize:9, color:"#9ca3af" }}>Max {pctFmt(init.maxPct)}</span>
+      </div>
+      <input type="range"
+        min={init.minPct} max={init.maxPct}
+        step={(init.maxPct - init.minPct) / 200}
+        value={pct}
+        onChange={e => onChange(parseFloat(e.target.value))}
+        style={{ width:"100%", accentColor:color, cursor:"pointer" }}
+      />
+      <div style={{ display:"flex", justifyContent:"space-between", fontSize:9, color:"#9ca3af", marginTop:1 }}>
+        <span>{fmtM(addressableAmt * init.minPct)}</span>
+        <span style={{ color: savings > 0 ? color : "#9ca3af", fontWeight:600 }}>
+          Addressable: {fmtM(addressableAmt)}
+        </span>
+        <span>{fmtM(addressableAmt * init.maxPct)}</span>
+      </div>
+    </div>
+  );
+}
+
+// ── Inline number input ───────────────────────────────────
+function InlineNumInput({ value, onChange, step=0.001, min=0, style={} }) {
+  return (
+    <input type="number" min={min} step={step} value={value} onChange={onChange}
+      style={{ border:"1px solid #d1d5db", borderRadius:4, padding:"2px 5px", fontSize:11,
+        textAlign:"right", outline:"none", background:"#fff", ...style }} />
+  );
+}
+
+// ═══════════════════════════════════════════════════════════
+//  MAIN COMPONENT
+// ═══════════════════════════════════════════════════════════
+function SavingsGlidepath() {
+
+  // ── State ─────────────────────────────────────────────────
+  const [userPcts, setUserPcts] = useState({
+    4:  0.038,   // CBRE Apprentice Program       3.8%
+    5:  0.080,   // Next Gen Cleaning             8.0%
+    6:  0.250,   // Optimized Waste              25.0%
+    7:  0.268,   // Provider Consolidation (Ph.2) 26.8%
+    8:  0.118,   // On-Demand Tech (Phase 2)     11.8%
+    9:  0.116,   // Cleaning & Grounds (Phase 2) 11.6%
+    10: 0.163,   // Continuous Training          16.3%
+    11: 0.0038,  // RCM – 3P Vendors              0.38%
+    12: 0.040,   // RCM – Self-Performance        4.0%
+    13: 0.040,   // Smart Solutions (Maint.)      4.0%
+    14: 0.063,   // Peer Reviews & Benchmarking   6.3%
+    15: 0.054,   // Supplier Renegotiations       5.4%
+    16: 0.107,   // Increase Self-Performance    10.7%
+    17: 0.060,   // Smart Solutions (Energy)      6.0%
+    18: 0.100,   // Energy Management            10.0%
+    19: 0.113,   // Occupancy & Space Mgmt       11.3%
+    20: 0.150,   // Principal Project Mgmt       15.0%
+    21: 0.035,   // Asset Capital Planning        3.5%
+  });
+  const [active, setActive] = useState(() =>
+    Object.fromEntries(SOURCE_INITIATIVES.map(i => [i.id, true]))
+  );
+  const [delay, setDelay] = useState(Object.fromEntries(PILLARS.map(p => [p, 0])));
+  const [tab, setTab]     = useState("charts");
+  const [expandPillar, setExpandPillar] = useState(null);
+
+  // Editable annual pillar baselines — ANNUAL, non-compounding
+  const [pillarBaselines, setPillarBaselines] = useState(INIT_PILLAR_BASELINES);
+
+  // Per-initiative addressable spend ($) — full baseline, non-resetting
+  const [initAddressable, setInitAddressable] = useState(() =>
+    Object.fromEntries(SOURCE_INITIATIVES.map(i => [i.id, i.baseline]))
+  );
+
+  // Per-initiative glidepath [FY27, FY28, FY29, FY30, FY31]
+  const [initGlidepath, setInitGlidepath] = useState({
+    4:  [0.10, 0.17, 0.30, 0.23, 0.20], // CBRE Apprentice Program
+    5:  [0,    0.50, 0.50, 0,    0   ],  // Next Gen Cleaning
+    6:  [0,    0.50, 0.50, 0,    0   ],  // Optimized Waste
+    7:  [0,    0.27, 0.30, 0.23, 0.20], // Provider Consolidation (Ph.2)
+    8:  [0,    0.40, 0.40, 0.20, 0   ],  // On-Demand Tech (Phase 2)
+    9:  [0,    0.30, 0.30, 0.20, 0.20], // Cleaning & Grounds (Phase 2)
+    10: [0.10, 0.17, 0.30, 0.23, 0.20], // Continuous Training
+    11: [0,    0.25, 0.25, 0.25, 0.25], // RCM – 3P Vendors
+    12: [0,    0.25, 0.25, 0.25, 0.25], // RCM – Self-Performance
+    13: [0.10, 0.17, 0.30, 0.23, 0.20], // Smart Solutions (Maint.)
+    14: [0,    0.35, 0.35, 0.30, 0   ],  // Peer Reviews & Benchmarking
+    15: [0,    0,    0.40, 0.40, 0.20], // Supplier Renegotiations
+    16: [0,    0.35, 0.35, 0.20, 0.10], // Increase Self-Performance
+    17: [0,    0.50, 0.50, 0,    0   ],  // Smart Solutions (Energy)
+    18: [0,    0.50, 0.50, 0,    0   ],  // Energy Management
+    19: [0,    0,    0.33, 0.33, 0.34], // Occupancy & Space Mgmt
+    20: [0.10, 0.25, 0.25, 0.25, 0.15], // Principal Project Mgmt
+    21: [0,    0.25, 0.25, 0.25, 0.25], // Asset Capital Planning
+  });
+
+  // Scenarios state
+  const [scenarios, setScenarios]             = useState({});
+  const [pinnedScenarios, setPinnedScenarios] = useState([]);
+  const [showSavePanel, setShowSavePanel]     = useState(false);
+  const [scenarioName, setScenarioName]       = useState("");
+
+  // Export modal state
+  const [exportJson, setExportJson] = useState(null);
+  const [exportCopied, setExportCopied] = useState(false);
+
+  // ── Computed ──────────────────────────────────────────────
+
+  // Annual savings pool per pillar = Σ(addressable × % reduction) — an annual figure
+  const pillarPool = useMemo(() => {
+    const r = Object.fromEntries(PILLARS.map(p => [p, 0]));
+    SOURCE_INITIATIVES.forEach(i => {
+      if (!active[i.id]) return;
+      r[i.pillar] += initAddressable[i.id] * userPcts[i.id];
+    });
+    return r;
+  }, [userPcts, active, initAddressable]);
+
+  // Annual savings by pillar × year, applying per-initiative glidepath + timing delay
+  const pillarAnnual = useMemo(() => {
+    const r = {};
+    PILLARS.forEach(p => {
+      const d = delay[p];
+      r[p] = YEARS.map((_, yi) =>
+        SOURCE_INITIATIVES
+          .filter(i => i.pillar === p && active[i.id])
+          .reduce((sum, i) => {
+            const gi = yi - d;
+            const gp = gi >= 0 && gi < initGlidepath[i.id].length ? (initGlidepath[i.id][gi] ?? 0) : 0;
+            return sum + (initAddressable[i.id] / 1e6) * userPcts[i.id] * gp;
+          }, 0)
+      );
+    });
+    return r;
+  }, [userPcts, active, initAddressable, initGlidepath, delay]);
+
+  // Total annual savings across all pillars
+  const annualTotal = useMemo(() =>
+    YEARS.map((_, yi) => PILLARS.reduce((s, p) => s + (pillarAnnual[p][yi] ?? 0), 0)),
+    [pillarAnnual]
+  );
+
+  // Total annual baseline (sum of all pillar baselines) — for % reduction denominator
+  const totalAnnualBaseline = useMemo(() =>
+    PILLARS.reduce((s, p) => s + pillarBaselines[p], 0),
+    [pillarBaselines]
+  );
+
+  // Cumulative stacked data — Client target runs through FY31 (5 years × $25M = $125M)
+  const cumStackData = useMemo(() => {
+    const cum = Object.fromEntries(PILLARS.map(p => [p, 0]));
+    let cumTgt = 0;
+    return YEARS.map((yr, yi) => {
+      PILLARS.forEach(p => { cum[p] += pillarAnnual[p][yi] ?? 0; });
+      cumTgt += 25;
+      return {
+        yr: `FY${String(yr).slice(2)}`, year: yr,
+        ...Object.fromEntries(PILLARS.map(p => [p, parseFloat(cum[p].toFixed(2))])),
+        cumTarget: parseFloat(cumTgt.toFixed(1)),
+      };
+    });
+  }, [pillarAnnual]);
+
+  // Per-pillar chart data (annual, not cumulative)
+  const pillarChartData = useMemo(() =>
+    Object.fromEntries(PILLARS.map(p => [p,
+      YEARS.map((yr, yi) => ({
+        yr: `FY${String(yr).slice(2)}`, year: yr,
+        cbre:   parseFloat((pillarAnnual[p][yi] ?? 0).toFixed(3)),
+        target: CLIENT_PILLAR_TARGET[p],
+      }))
+    ])),
+    [pillarAnnual]
+  );
+
+  // KPI summary values
+  const total5yr       = annualTotal.reduce((s, v) => s + v, 0);
+  const yearsOnTarget  = YEARS.filter((_, i) => annualTotal[i] >= CLIENT_ANNUAL_TARGET).length;
+  const gapYears       = YEARS.filter((_, i) => annualTotal[i] < CLIENT_ANNUAL_TARGET).length;
+  const totalPool      = PILLARS.reduce((s, p) => s + pillarPool[p], 0);
+
+  // ── Handlers ─────────────────────────────────────────────
+  const setAllToMax = () =>
+    setUserPcts(Object.fromEntries(SOURCE_INITIATIVES.map(i => [i.id, i.maxPct])));
+  const setAllToMin = () =>
+    setUserPcts(Object.fromEntries(SOURCE_INITIATIVES.map(i => [i.id, i.minPct])));
+  const resetAll = () => {
+    setUserPcts(Object.fromEntries(SOURCE_INITIATIVES.map(i => [i.id, (i.minPct + i.maxPct) / 2])));
+    setActive(Object.fromEntries(SOURCE_INITIATIVES.map(i => [i.id, true])));
+    setDelay(Object.fromEntries(PILLARS.map(p => [p, 0])));
+  };
+
+  const updateGlidepath = (initId, yi, pctVal) => {
+    const val = parseFloat(Math.min(100, Math.max(0, pctVal)).toFixed(1)) / 100;
+    setInitGlidepath(prev => {
+      const updated = [...prev[initId]];
+      updated[yi] = val;
+      return { ...prev, [initId]: updated };
+    });
+  };
+
+  const updateAddressable = (initId, millions) => {
+    setInitAddressable(prev => ({ ...prev, [initId]: Math.max(0, parseFloat(millions) || 0) * 1000000 }));
+  };
+
+  const updatePillarBaseline = (pillar, millions) => {
+    setPillarBaselines(prev => ({ ...prev, [pillar]: Math.max(0, parseFloat(millions) || 0) * 1000000 }));
+  };
+
+  // ── Scenario handlers ────────────────────────────────────
+  const handleSaveScenario = () => {
+    const key    = Date.now().toString();
+    const annuals = YEARS.map((_, yi) => calcYearSavings(yi, userPcts, active, initAddressable, initGlidepath, delay));
+    const snap5yr = annuals.reduce((s, v) => s + v, 0);
+    const snapYOT = annuals.filter(v => v >= CLIENT_ANNUAL_TARGET).length;
+    setScenarios(prev => ({
+      ...prev,
+      [key]: {
+        key,
+        name: scenarioName.trim() || `Scenario ${Object.keys(prev).length + 1}`,
+        savedAt: new Date().toLocaleTimeString([], { hour:"2-digit", minute:"2-digit" }),
+        userPcts:       { ...userPcts },
+        active:         { ...active },
+        delay:          { ...delay },
+        initAddressable:{ ...initAddressable },
+        initGlidepath:  Object.fromEntries(Object.entries(initGlidepath).map(([k, v]) => [k, [...v]])),
+        pillarBaselines:{ ...pillarBaselines },
+        annuals,
+        total5yr:    snap5yr,
+        yearsOnTarget: snapYOT,
+      }
+    }));
+    setScenarioName("");
+    setShowSavePanel(false);
+  };
+
+  const loadScenario = (sc) => {
+    setUserPcts({ ...sc.userPcts });
+    setActive({ ...sc.active });
+    setDelay({ ...sc.delay });
+    setInitAddressable({ ...sc.initAddressable });
+    setInitGlidepath(Object.fromEntries(Object.entries(sc.initGlidepath).map(([k, v]) => [k, [...v]])));
+    setPillarBaselines({ ...sc.pillarBaselines });
+  };
+
+  const togglePin = (key) => {
+    setPinnedScenarios(prev => {
+      if (prev.includes(key)) return prev.filter(k => k !== key);
+      if (prev.length >= 2)   return [...prev.slice(1), key];
+      return [...prev, key];
+    });
+  };
+
+  const deleteScenario = (key) => {
+    setScenarios(prev => { const n = { ...prev }; delete n[key]; return n; });
+    setPinnedScenarios(prev => prev.filter(k => k !== key));
+  };
+
+  // ── Gap solver handler ───────────────────────────────────
+  const handleSolve = () => {
+    const solved = runSolver(userPcts, active, initAddressable, initGlidepath, delay);
+    setUserPcts(solved);
+  };
+
+  // ── Export / Import handlers ──────────────────────────────
+  const importInputRef = useRef(null);
+
+  const handleExport = useCallback(() => {
+    const payload = JSON.stringify({
+      version: "1.0",
+      exportedAt: new Date().toISOString(),
+      userPcts, active, delay,
+      initAddressable, initGlidepath, pillarBaselines,
+      scenarios, pinnedScenarios,
+    }, null, 2);
+    setExportJson(payload);
+    setExportCopied(false);
+  }, [userPcts, active, delay, initAddressable, initGlidepath, pillarBaselines, scenarios, pinnedScenarios]);
+
+  const handleImport = useCallback((e) => {
+    const file = e.target.files && e.target.files[0];
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = (ev) => {
+      try {
+        const data = JSON.parse(ev.target.result);
+        if (data.userPcts)         setUserPcts(data.userPcts);
+        if (data.active)           setActive(data.active);
+        if (data.delay)            setDelay(data.delay);
+        if (data.initAddressable)  setInitAddressable(data.initAddressable);
+        if (data.initGlidepath)    setInitGlidepath(data.initGlidepath);
+        if (data.pillarBaselines)  setPillarBaselines(data.pillarBaselines);
+        if (data.scenarios)        setScenarios(data.scenarios);
+        if (data.pinnedScenarios)  setPinnedScenarios(data.pinnedScenarios);
+      } catch {
+        alert("Failed to load — ensure this is a valid glidepath export (.json).");
+      }
+    };
+    reader.readAsText(file);
+    e.target.value = "";
+  }, []);
+
+  // ─────────────────────────────────────────────────────────
+  return (
+    <div style={{ fontFamily:"'Inter', system-ui, sans-serif", background:"#f1f5f9", minHeight:"100vh", paddingBottom:48 }}>
+
+      {/* ── HEADER ── */}
+      <div style={{ background:"linear-gradient(135deg,#001a4d 0%,#002d6b 55%,#004d1a 100%)", color:"#fff", padding:"22px 32px 18px", borderBottom:"4px solid #007A33" }}>
+        <div style={{ maxWidth:1280, margin:"0 auto", display:"flex", justifyContent:"space-between", alignItems:"center", flexWrap:"wrap", gap:12 }}>
+          <div>
+            <div style={{ fontSize:10, fontWeight:700, letterSpacing:2.5, opacity:.6, marginBottom:4 }}>CBRE — PROJECT ORION</div>
+            <h1 style={{ margin:0, fontSize:20, fontWeight:900, lineHeight:1.25 }}>
+              CBRE &nbsp;|&nbsp; 5-Year Savings Glidepath
+            </h1>
+            <div style={{ fontSize:12, opacity:.75, marginTop:4 }}>
+              Both windows FY2027–2031 · Addressable Spend × % Reduction × Glidepath
+              &nbsp;·&nbsp;<span style={{ color:"#fca5a5" }}>Red dashed = Client $25M/yr target</span>
+            </div>
+          </div>
+          <div style={{ display:"flex", gap:24 }}>
+            {[{ label:"Client 5-Yr Goal", value:"$125M", sub:"FY2027–2031" },
+              { label:"Annual Target",    value:"$25M",  sub:"per year" }].map(item => (
+              <div key={item.label} style={{ textAlign:"right" }}>
+                <div style={{ fontSize:10, opacity:.65 }}>{item.label}</div>
+                <div style={{ fontSize:26, fontWeight:900, lineHeight:1 }}>{item.value}</div>
+                <div style={{ fontSize:10, opacity:.65 }}>{item.sub}</div>
+              </div>
+            ))}
+          </div>
+        </div>
+      </div>
+
+      <div style={{ maxWidth:1280, margin:"0 auto", padding:"0 24px" }}>
+
+        {/* ── KPI STRIP ── */}
+        <div style={{ display:"flex", gap:10, marginTop:18, flexWrap:"wrap" }}>
+          {[
+            { label:"CBRE 5-Yr Savings (FY27–31)", value:fmtM(total5yr*1e6),
+              sub:`vs. $125M Client 5-yr goal`, ok:total5yr>=125, big:true },
+            { label:"Variance to Goal",
+              value:`${total5yr>=125?"+":""}${fmtM((total5yr-125)*1e6)}`,
+              sub:total5yr>=125?"Above $125M target":"Below $125M target", ok:total5yr>=125 },
+            { label:"Years ≥ $25M (FY27–31)",
+              value:`${yearsOnTarget} / 5`, sub:"Annual threshold met", ok:yearsOnTarget===5 },
+            { label:"Annual Savings Pool",
+              value:fmtM(totalPool),
+              sub:`${totalAnnualBaseline>0?((totalPool/totalAnnualBaseline)*100).toFixed(1):"0"}% of $${(totalAnnualBaseline/1e6).toFixed(0)}M annual baseline`, ok:true },
+            { label:"5-Yr Baseline (all pillars)",
+              value:fmtM(totalAnnualBaseline * 5),
+              sub:`$${(totalAnnualBaseline/1e6).toFixed(0)}M/yr × 5 years`, ok:true },
+          ].map((kpi, i) => (
+            <div key={i} style={{ flex:kpi.big?"1 1 220px":"1 1 160px",
+              background:kpi.big?(kpi.ok?"#007A33":"#b91c1c"):"#fff",
+              color:kpi.big?"#fff":"#1f2937", borderRadius:10, padding:"14px 16px",
+              border:kpi.big?"none":`1px solid ${kpi.ok?"#d1fae5":"#fecaca"}`,
+              boxShadow:"0 1px 4px rgba(0,0,0,.06)" }}>
+              <div style={{ fontSize:10, fontWeight:600, textTransform:"uppercase", letterSpacing:.5, marginBottom:4,
+                color:kpi.big?"rgba(255,255,255,.75)":"#9ca3af" }}>{kpi.label}</div>
+              <div style={{ fontSize:kpi.big?26:22, fontWeight:900, lineHeight:1.1, marginBottom:2,
+                color:kpi.big?"#fff":(kpi.ok?"#065f46":"#b91c1c") }}>{kpi.value}</div>
+              <div style={{ fontSize:10, color:kpi.big?"rgba(255,255,255,.65)":"#9ca3af" }}>{kpi.sub}</div>
+            </div>
+          ))}
+        </div>
+
+        {/* ── TABS ── */}
+        <div style={{ display:"flex", marginTop:22, borderBottom:"2px solid #e5e7eb", flexWrap:"wrap", gap:2 }}>
+          {[
+            { id:"charts",    label:"📊 Glidepath Charts" },
+            { id:"edit",      label:"✏️ Edit Initiatives" },
+            { id:"timing",    label:"⏱ Timing & Delays" },
+            { id:"solver",    label:gapYears > 0
+                ? <span>🎯 Gap Solver <span style={{ background:"#dc2626", color:"#fff", borderRadius:10, padding:"1px 6px", fontSize:10, fontWeight:800, marginLeft:4 }}>{gapYears}</span></span>
+                : "🎯 Gap Solver" },
+            { id:"scenarios", label:`📋 Scenarios${Object.keys(scenarios).length > 0 ? ` (${Object.keys(scenarios).length})` : ""}` },
+          ].map(t => (
+            <button key={t.id} onClick={() => setTab(t.id)} style={{
+              background:tab===t.id?"#fff":"transparent", border:"none",
+              borderBottom:tab===t.id?"3px solid #007A33":"3px solid transparent",
+              padding:"10px 18px", fontSize:13, fontWeight:tab===t.id?700:500,
+              color:tab===t.id?"#007A33":"#6b7280", cursor:"pointer", borderRadius:"6px 6px 0 0",
+              whiteSpace:"nowrap",
+            }}>{t.label}</button>
+          ))}
+          <div style={{ flex:1 }} />
+          {/* Scenario save button */}
+          <div style={{ position:"relative", alignSelf:"center", marginRight:6 }}>
+            <button onClick={() => setShowSavePanel(p => !p)} style={{
+              background:"#f0fdf4", border:"1px solid #007A3340", color:"#007A33",
+              fontWeight:700, fontSize:11, borderRadius:6, padding:"6px 12px",
+              cursor:"pointer", display:"flex", alignItems:"center", gap:4,
+            }}>💾 Save Scenario</button>
+            {showSavePanel && (
+              <div style={{ position:"absolute", right:0, top:"calc(100% + 4px)", zIndex:50,
+                background:"#fff", border:"1px solid #e5e7eb", borderRadius:8, padding:12,
+                boxShadow:"0 8px 24px rgba(0,0,0,.12)", minWidth:240 }}>
+                <div style={{ fontSize:11, fontWeight:700, color:"#374151", marginBottom:8 }}>Save current state as scenario</div>
+                <input type="text" placeholder="Scenario name (optional)"
+                  value={scenarioName} onChange={e => setScenarioName(e.target.value)}
+                  onKeyDown={e => e.key === "Enter" && handleSaveScenario()}
+                  style={{ width:"100%", border:"1px solid #d1d5db", borderRadius:5, padding:"5px 8px", fontSize:11, marginBottom:8, boxSizing:"border-box" }} />
+                <div style={{ display:"flex", gap:6 }}>
+                  <button onClick={handleSaveScenario} style={{
+                    flex:1, background:"#007A33", color:"#fff", border:"none", borderRadius:5,
+                    padding:"7px", fontSize:11, fontWeight:700, cursor:"pointer" }}>Save</button>
+                  <button onClick={() => setShowSavePanel(false)} style={{
+                    background:"#f3f4f6", color:"#6b7280", border:"none", borderRadius:5,
+                    padding:"7px 10px", fontSize:11, cursor:"pointer" }}>Cancel</button>
+                </div>
+                <div style={{ fontSize:9, color:"#9ca3af", marginTop:6 }}>
+                  Captures: {fmtM(total5yr*1e6)} · {yearsOnTarget}/5 years on target
+                </div>
+              </div>
+            )}
+          </div>
+          {/* Export / Import */}
+          <button onClick={handleExport} title="Download full state + scenarios as JSON" style={{
+            background:"#eff6ff", border:"1px solid #bfdbfe", color:"#1d4ed8",
+            fontWeight:700, fontSize:11, borderRadius:6, padding:"6px 12px",
+            cursor:"pointer", alignSelf:"center", marginRight:4, display:"flex", alignItems:"center", gap:4,
+          }}>⬇ Export</button>
+          <button onClick={() => importInputRef.current && importInputRef.current.click()} title="Load a previously exported JSON file" style={{
+            background:"#faf5ff", border:"1px solid #e9d5ff", color:"#7c3aed",
+            fontWeight:700, fontSize:11, borderRadius:6, padding:"6px 12px",
+            cursor:"pointer", alignSelf:"center", marginRight:8, display:"flex", alignItems:"center", gap:4,
+          }}>⬆ Import</button>
+
+          {[
+            { label:"Set All → Max",    action:setAllToMax, color:"#2e7d32" },
+            { label:"Set All → Min",    action:setAllToMin, color:"#c84b00" },
+            { label:"↺ Reset %/Active", action:resetAll,    color:"#6b7280" },
+          ].map(btn => (
+            <button key={btn.label} onClick={btn.action} style={{
+              background:"#fff", border:`1px solid ${btn.color}40`, color:btn.color,
+              fontWeight:700, fontSize:11, borderRadius:6, padding:"6px 12px",
+              cursor:"pointer", margin:"0 4px 0 0", alignSelf:"center",
+            }}>{btn.label}</button>
+          ))}
+        </div>
+
+        {/* ══ TAB: GLIDEPATH CHARTS ══════════════════════════════ */}
+        {tab === "charts" && (
+          <div style={{ paddingTop:18 }}>
+            <div style={{ display:"flex", alignItems:"center", gap:18, background:"#fff", borderRadius:8, padding:"9px 16px", marginBottom:16, border:"1px solid #e5e7eb", fontSize:11, flexWrap:"wrap" }}>
+              <strong style={{ color:"#374151" }}>Legend:</strong>
+              <span>■ Bars = CBRE annual savings (<em>Addressable × % Reduction × Glidepath</em>)</span>
+              <span style={{ display:"flex", alignItems:"center", gap:3 }}>
+                {[0,1,2].map(i => <span key={i} style={{ display:"inline-block", width:7, height:2, background:"#dc2626", marginRight:1 }} />)}
+                Red dashed = Client proportional annual target
+              </span>
+              <span style={{ color:"#047857" }}>■ Green = on/above target &nbsp;</span>
+              <span style={{ color:"#dc2626" }}>■ Red = below target</span>
+            </div>
+
+            {/* 2×2 pillar grid */}
+            <div style={{ display:"grid", gridTemplateColumns:"repeat(2,1fr)", gap:14, marginBottom:16 }}>
+              {PILLARS.map(p => (
+                <PillarChart key={p} pillar={p}
+                  data={pillarChartData[p]}
+                  target={CLIENT_PILLAR_TARGET[p]}
+                  savingsPool={pillarPool[p]}
+                  baseline={pillarBaselines[p]}
+                />
+              ))}
+            </div>
+
+            {/* Cumulative chart */}
+            <div style={{ background:"#fff", borderRadius:12, padding:"18px 18px 10px", border:"1px solid #e5e7eb", boxShadow:"0 1px 6px rgba(0,0,0,.06)" }}>
+              <div style={{ display:"flex", justifyContent:"space-between", alignItems:"flex-start", marginBottom:14 }}>
+                <div>
+                  <h2 style={{ margin:0, fontSize:15, fontWeight:800 }}>Cumulative Savings vs. Client $125M Goal — All Pillars</h2>
+                  <p style={{ margin:"3px 0 0", fontSize:11, color:"#6b7280" }}>
+                    Stacked cumulative CBRE savings by pillar · Red dashed = Client cumulative target ($25M/yr, FY27–FY31)
+                  </p>
+                </div>
+                <div style={{ textAlign:"right" }}>
+                  <div style={{ fontSize:9, color:"#9ca3af" }}>FY31 gap vs. $125M 5-yr goal</div>
+                  <div style={{ fontSize:19, fontWeight:900, color:total5yr>=125?"#047857":"#dc2626" }}>
+                    {total5yr>=125?"+":""}{fmtM((total5yr-125)*1e6)}
+                  </div>
+                </div>
+              </div>
+
+              <ResponsiveContainer width="100%" height={260}>
+                <ComposedChart data={cumStackData} margin={{ top:8, right:50, left:-4, bottom:4 }}>
+                  <CartesianGrid strokeDasharray="3 3" stroke="#f3f4f6" vertical={false} />
+                  <XAxis dataKey="yr" tick={{ fontSize:12, fontWeight:700 }} axisLine={false} tickLine={false} />
+                  <YAxis tick={{ fontSize:10 }} tickFormatter={v => `$${v}M`} axisLine={false} tickLine={false}
+                    domain={[0, Math.ceil(Math.max(...cumStackData.map(d => PILLARS.reduce((s,p)=>s+d[p],0)), 130) / 10) * 10]}
+                    width={42} />
+                  <Tooltip formatter={(val, name) => [fmtM(val * 1e6), PILLAR_LABEL[name] || name]} labelStyle={{ fontWeight:700 }} />
+                  <Legend wrapperStyle={{ paddingTop:8, fontSize:11 }}
+                    formatter={val => val === "Client Cumulative Target"
+                      ? <span style={{ color:"#dc2626" }}>— Client Target ($25M/yr)</span>
+                      : PILLAR_LABEL[val] || val} />
+                  <Bar dataKey="PLAN/TRANSACT" stackId="s" fill={PILLAR_COLORS["PLAN/TRANSACT"]} name="PLAN/TRANSACT" />
+                  <Bar dataKey="BUILD"         stackId="s" fill={PILLAR_COLORS["BUILD"]}         name="BUILD" />
+                  <Bar dataKey="OPERATE"       stackId="s" fill={PILLAR_COLORS["OPERATE"]}       name="OPERATE" />
+                  <Bar dataKey="OPTIMIZE"      stackId="s" fill={PILLAR_COLORS["OPTIMIZE"]}      name="OPTIMIZE" radius={[4,4,0,0]} />
+                  <Line dataKey="cumTarget" name="Client Cumulative Target" stroke="#dc2626" strokeWidth={2.5}
+                    strokeDasharray="7 3" dot={{ fill:"#dc2626", r:4, stroke:"#fff", strokeWidth:2 }} activeDot={{ r:6 }} />
+                  <ReferenceLine y={125} stroke="#dc2626" strokeOpacity={.25} strokeDasharray="2 2"
+                    label={{ value:"$125M 5-yr goal", position:"right", fill:"#dc2626", fontSize:9, fontWeight:700 }} />
+                </ComposedChart>
+              </ResponsiveContainer>
+
+              {/* Summary table */}
+              <div style={{ overflowX:"auto", marginTop:12 }}>
+                <table style={{ width:"100%", borderCollapse:"collapse", fontSize:11 }}>
+                  <thead>
+                    <tr style={{ background:"#f8fafc" }}>
+                      <th style={{ textAlign:"left", padding:"6px 10px", color:"#6b7280", fontWeight:600, borderBottom:"1px solid #e5e7eb" }}>Metric</th>
+                      {YEARS.map(yr => (
+                        <th key={yr} style={{ textAlign:"center", padding:"6px 10px", color:"#6b7280", fontWeight:600, borderBottom:"1px solid #e5e7eb" }}>
+                          FY{String(yr).slice(2)}
+                        </th>
+                      ))}
+                      <th style={{ textAlign:"center", padding:"6px 10px", color:"#6b7280", fontWeight:600, borderBottom:"1px solid #e5e7eb" }}>5-Yr Total</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {/* Annual savings by pillar */}
+                    {PILLARS.map(p => (
+                      <tr key={p} style={{ borderBottom:"1px solid #f3f4f6" }}>
+                        <td style={{ padding:"6px 10px" }}>
+                          <span style={{ display:"inline-block", width:8, height:8, background:PILLAR_COLORS[p], borderRadius:2, marginRight:5 }} />
+                          {PILLAR_LABEL[p]}
+                        </td>
+                        {YEARS.map((_, yi) => {
+                          const v = pillarAnnual[p][yi] ?? 0;
+                          return <td key={yi} style={{ textAlign:"center", padding:"6px 10px", fontWeight:600, color:v>0.01?PILLAR_COLORS[p]:"#d1d5db" }}>{v>0.01?fmtM(v*1e6):"—"}</td>;
+                        })}
+                        <td style={{ textAlign:"center", padding:"6px 10px", fontWeight:700, color:PILLAR_COLORS[p] }}>
+                          {fmtM(YEARS.reduce((s,_,yi) => s + (pillarAnnual[p][yi]??0), 0) * 1e6)}
+                        </td>
+                      </tr>
+                    ))}
+                    {/* Pinned scenario rows */}
+                    {pinnedScenarios.map((key, si) => {
+                      const sc = scenarios[key];
+                      if (!sc) return null;
+                      const dot = SCENARIO_COLORS[si];
+                      return (
+                        <tr key={key} style={{ borderBottom:"1px solid #f3f4f6", background:`${dot}08` }}>
+                          <td style={{ padding:"6px 10px", fontWeight:600 }}>
+                            <span style={{ display:"inline-block", width:10, height:10, background:dot, borderRadius:"50%", marginRight:5 }} />
+                            {sc.name}
+                            <span style={{ fontSize:9, color:"#9ca3af", marginLeft:4 }}>📋</span>
+                          </td>
+                          {sc.annuals.map((v, yi) => (
+                            <td key={yi} style={{ textAlign:"center", padding:"6px 10px", fontWeight:600, color:v>=CLIENT_ANNUAL_TARGET?dot:"#dc2626" }}>
+                              {fmtM(v*1e6)}
+                            </td>
+                          ))}
+                          <td style={{ textAlign:"center", padding:"6px 10px", fontWeight:700, color:sc.total5yr>=125?dot:"#dc2626" }}>
+                            {fmtM(sc.total5yr*1e6)}
+                          </td>
+                        </tr>
+                      );
+                    })}
+                    {/* Annual total */}
+                    <tr style={{ background:"#f0fdf4", borderTop:"2px solid #e5e7eb" }}>
+                      <td style={{ padding:"7px 10px", fontWeight:800 }}>CBRE Annual Total</td>
+                      {annualTotal.map((v, yi) => (
+                        <td key={yi} style={{ textAlign:"center", padding:"7px 10px", fontWeight:800, color:"#007A33" }}>{fmtM(v*1e6)}</td>
+                      ))}
+                      <td style={{ textAlign:"center", padding:"7px 10px", fontWeight:800, color:"#007A33" }}>{fmtM(total5yr*1e6)}</td>
+                    </tr>
+                    {/* % reduction of total annual baseline */}
+                    <tr style={{ background:"#f0f9ff", borderBottom:"1px solid #e5e7eb" }}>
+                      <td style={{ padding:"6px 10px", fontWeight:700, color:"#0369a1", fontSize:10 }}>
+                        % of Annual Baseline
+                        <div style={{ fontSize:9, color:"#9ca3af", fontWeight:400 }}>savings ÷ ${(totalAnnualBaseline/1e6).toFixed(0)}M/yr</div>
+                      </td>
+                      {annualTotal.map((v, yi) => {
+                        const pct = totalAnnualBaseline > 0 ? (v * 1e6 / totalAnnualBaseline) * 100 : 0;
+                        return (
+                          <td key={yi} style={{ textAlign:"center", padding:"6px 10px", fontWeight:700, color: pct > 0 ? "#0369a1" : "#d1d5db", fontSize:12 }}>
+                            {pct > 0 ? `${pct.toFixed(1)}%` : "—"}
+                          </td>
+                        );
+                      })}
+                      <td style={{ textAlign:"center", padding:"6px 10px", fontWeight:700, color:"#0369a1", fontSize:11 }}>
+                        {totalAnnualBaseline > 0
+                          ? `avg ${((total5yr * 1e6 / 5) / totalAnnualBaseline * 100).toFixed(1)}%/yr`
+                          : "—"}
+                      </td>
+                    </tr>
+                    {/* Client target */}
+                    <tr style={{ background:"#fff9f9" }}>
+                      <td style={{ padding:"6px 10px", fontWeight:700, color:"#dc2626" }}>Client Target/yr</td>
+                      {YEARS.map((_, yi) => (
+                        <td key={yi} style={{ textAlign:"center", padding:"6px 10px", fontWeight:700, color:"#dc2626" }}>$25M</td>
+                      ))}
+                      <td style={{ textAlign:"center", padding:"6px 10px", fontWeight:800, color:"#dc2626" }}>$125M</td>
+                    </tr>
+                    {/* Variance */}
+                    <tr>
+                      <td style={{ padding:"6px 10px", fontWeight:700 }}>Variance to Target</td>
+                      {annualTotal.map((v, yi) => {
+                        const diff = v - CLIENT_ANNUAL_TARGET;
+                        return (
+                          <td key={yi} style={{ textAlign:"center", padding:"6px 10px", fontWeight:800,
+                            color: diff >= 0 ? "#047857" : "#dc2626" }}>
+                            {(diff >= 0 ? "+" : "") + fmtM(diff * 1e6)}
+                          </td>
+                        );
+                      })}
+                      <td style={{ textAlign:"center", padding:"6px 10px", fontWeight:800,
+                        color: total5yr-125 >= 0 ? "#047857" : "#dc2626" }}>
+                        {(total5yr-125 >= 0 ? "+" : "") + fmtM((total5yr-125)*1e6)}
+                      </td>
+                    </tr>
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* ══ TAB: EDIT INITIATIVES ════════════════════════════ */}
+        {tab === "edit" && (
+          <div style={{ paddingTop:18 }}>
+            <div style={{ background:"#fff", borderRadius:8, padding:"12px 16px", marginBottom:14, border:"1px solid #e5e7eb", fontSize:12 }}>
+              <strong>How it works:</strong> <em>Annual Savings = Addressable Spend × % Reduction × Glidepath %</em>.
+              The <strong>annual estimated baseline</strong> is the total pillar spend for reference — it does not compound year-over-year.
+              The <strong>addressable spend</strong> is the portion of that baseline targeted by each initiative (also annual, non-compounding).
+              The <strong>glidepath</strong> determines what fraction of annual savings is realised in each FY (should sum to 100%).
+            </div>
+
+            {PILLARS.map(pillar => {
+              const inits = SOURCE_INITIATIVES.filter(i => i.pillar === pillar);
+              const color = PILLAR_COLORS[pillar];
+              const light = PILLAR_LIGHT[pillar];
+              const pool  = pillarPool[pillar];
+              const base  = pillarBaselines[pillar];
+              const isOpen = expandPillar === pillar || expandPillar === null;
+
+              return (
+                <div key={pillar} style={{ marginBottom:16, border:`1.5px solid ${color}30`, borderRadius:12, overflow:"hidden", boxShadow:"0 1px 4px rgba(0,0,0,.05)" }}>
+
+                  {/* Pillar header */}
+                  <div style={{ background:light, padding:"12px 18px", display:"flex", justifyContent:"space-between", alignItems:"center", cursor:"pointer" }}
+                    onClick={() => setExpandPillar(isOpen && expandPillar === pillar ? null : pillar)}>
+                    <div style={{ display:"flex", alignItems:"center", gap:12 }}>
+                      <span style={{ background:color, color:"#fff", fontSize:11, fontWeight:800, padding:"3px 9px", borderRadius:5, letterSpacing:.8 }}>
+                        {PILLAR_LABEL[pillar].toUpperCase()}
+                      </span>
+                      <span style={{ fontSize:11, color:"#6b7280" }}>
+                        {inits.filter(i => active[i.id]).length}/{inits.length} active
+                      </span>
+                    </div>
+                    <div style={{ display:"flex", alignItems:"center", gap:16 }}>
+                      <div style={{ textAlign:"right" }}>
+                        <div style={{ fontSize:9, color:"#9ca3af" }}>Annual savings pool</div>
+                        <div style={{ fontSize:20, fontWeight:900, color }}>{fmtM(pool)}</div>
+                      </div>
+                      <div style={{ textAlign:"right" }}>
+                        <div style={{ fontSize:9, color:"#9ca3af" }}>of ${(base/1e6).toFixed(0)}M baseline</div>
+                        <div style={{ fontSize:16, fontWeight:800, color }}>
+                          {base > 0 ? `${((pool/base)*100).toFixed(1)}%` : "—"}
+                        </div>
+                      </div>
+                      <div style={{ textAlign:"right" }}>
+                        <div style={{ fontSize:9, color:"#9ca3af" }}>Client target/yr</div>
+                        <div style={{ fontSize:16, fontWeight:800, color:"#dc2626" }}>{fmtM(CLIENT_PILLAR_TARGET[pillar]*1e6)}</div>
+                      </div>
+                      <span style={{ fontSize:16, color:"#9ca3af" }}>{isOpen ? "▲" : "▼"}</span>
+                    </div>
+                  </div>
+
+                  {/* Annual Baseline editor */}
+                  <div style={{ background:"#fff", padding:"8px 18px", borderBottom:"1px solid #f3f4f6", display:"flex", alignItems:"center", gap:10, flexWrap:"wrap" }}
+                    onClick={e => e.stopPropagation()}>
+                    <span style={{ fontSize:10, fontWeight:700, color:"#6b7280" }}>Annual Estimated Baseline:</span>
+                    <div style={{ display:"flex", alignItems:"center", gap:4 }}>
+                      <span style={{ fontSize:10, color:"#9ca3af" }}>$</span>
+                      <InlineNumInput value={parseFloat((base/1e6).toFixed(3))}
+                        onChange={e => updatePillarBaseline(pillar, e.target.value)}
+                        step={0.1} style={{ width:90 }} />
+                      <span style={{ fontSize:10, color:"#9ca3af" }}>M / yr</span>
+                    </div>
+                    <span style={{ fontSize:10, color:"#9ca3af" }}>
+                      (non-compounding annual spend · 5-yr program total = <strong style={{ color:"#374151" }}>{fmtM(base*5)}</strong>)
+                    </span>
+                  </div>
+
+                  {/* Initiative rows */}
+                  {inits.map(init => {
+                    const isActive = active[init.id];
+                    const addrAmt  = initAddressable[init.id];
+                    const glide    = initGlidepath[init.id];
+                    const glideSum = glide.reduce((s,v) => s+v, 0);
+                    const glideOk  = Math.abs(glideSum - 1) < 0.005;
+                    const annualSav = addrAmt * userPcts[init.id];
+
+                    return (
+                      <div key={init.id} style={{ borderTop:"1px solid #f3f4f6", padding:"12px 18px 14px",
+                        background: isActive ? "#fff" : "#f9fafb", opacity: isActive ? 1 : 0.5 }}>
+
+                        {/* Title row */}
+                        <div style={{ display:"flex", justifyContent:"space-between", alignItems:"flex-start", marginBottom:8 }}>
+                          <div style={{ display:"flex", alignItems:"flex-start", gap:8, flex:1 }}>
+                            <input type="checkbox" checked={isActive}
+                              onChange={e => setActive(prev => ({ ...prev, [init.id]: e.target.checked }))}
+                              style={{ marginTop:3, accentColor:color, width:14, height:14, cursor:"pointer", flexShrink:0 }} />
+                            <div style={{ flex:1 }}>
+                              <div style={{ display:"flex", alignItems:"center", gap:6, flexWrap:"wrap", marginBottom:2 }}>
+                                <span style={{ fontWeight:700, fontSize:13 }}>{init.name}</span>
+                                <span style={{ fontSize:9, padding:"1px 6px", borderRadius:3,
+                                  background:init.type==="SP"?"#dbeafe":init.type==="3P"?"#dcfce7":init.type==="GR"?"#fef9c3":"#f3f4f6",
+                                  color:init.type==="SP"?"#1e40af":init.type==="3P"?"#166534":init.type==="GR"?"#854d0e":"#6b7280", fontWeight:700 }}>
+                                  {init.lob} · {init.type || "Other"}
+                                </span>
+                                <span style={{ fontSize:9, padding:"1px 6px", borderRadius:3, background:"#f3f4f6", color:"#6b7280" }}>
+                                  FY{String(init.srcYear).slice(2)}+
+                                </span>
+                                {init.stretch && (
+                                  <span style={{ fontSize:9, padding:"1px 6px", borderRadius:3, background:"#fef3c7", color:"#92400e", fontWeight:700 }}>STRETCH</span>
+                                )}
+                              </div>
+                              <div style={{ fontSize:10, color:"#9ca3af", fontStyle:"italic" }}>{init.notes}</div>
+                            </div>
+                          </div>
+                          <div style={{ textAlign:"right", minWidth:130, flexShrink:0 }}>
+                            <div style={{ fontSize:9, color:"#9ca3af" }}>Annual savings pool</div>
+                            <div style={{ fontSize:15, fontWeight:900, color }}>{fmtM(annualSav)}</div>
+                          </div>
+                        </div>
+
+                        {isActive && (
+                          <div style={{ marginLeft:22 }}>
+                            {/* Addressable spend editor */}
+                            <div style={{ display:"flex", alignItems:"center", gap:8, marginBottom:8, padding:"7px 10px", background:"#f8fafc", borderRadius:6, border:"1px solid #e5e7eb" }}>
+                              <span style={{ fontSize:10, fontWeight:700, color:"#6b7280", minWidth:120 }}>
+                                Addressable Spend <span style={{ fontWeight:400, color:"#9ca3af" }}>(annual, non-compounding):</span>
+                              </span>
+                              <span style={{ fontSize:10, color:"#9ca3af" }}>$</span>
+                              <InlineNumInput value={parseFloat((addrAmt/1e6).toFixed(4))}
+                                onChange={e => updateAddressable(init.id, e.target.value)}
+                                step={0.1} style={{ width:100 }} />
+                              <span style={{ fontSize:10, color:"#9ca3af" }}>M</span>
+                              <span style={{ fontSize:10, color:"#374151", fontWeight:600, marginLeft:4 }}>= {fmtM(addrAmt)}</span>
+                              {base > 0 && (
+                                <span style={{ fontSize:9, color:"#9ca3af", marginLeft:8 }}>
+                                  ({((addrAmt/base)*100).toFixed(1)}% of pillar baseline)
+                                </span>
+                              )}
+                            </div>
+
+                            {/* % reduction slider */}
+                            <PctSlider init={init} pct={userPcts[init.id]}
+                              onChange={v => setUserPcts(prev => ({ ...prev, [init.id]: v }))}
+                              color={color} addressableAmt={addrAmt} />
+
+                            {/* Per-year glidepath editor */}
+                            <div style={{ marginTop:10 }}>
+                              <div style={{ display:"flex", alignItems:"center", gap:8, marginBottom:6 }}>
+                                <span style={{ fontSize:10, fontWeight:700, color:"#6b7280" }}>Glidepath — % of annual savings realised per year:</span>
+                                <span style={{ fontSize:9, padding:"1px 7px", borderRadius:10, fontWeight:700,
+                                  background:glideOk?"#d1fae5":"#fef3c7", color:glideOk?"#065f46":"#92400e" }}>
+                                  Total: {(glideSum*100).toFixed(0)}% {glideOk ? "✓" : "⚠ should = 100%"}
+                                </span>
+                                <button onClick={() => setInitGlidepath(prev => ({ ...prev, [init.id]: [...GLIDEPATH[init.pillar]] }))}
+                                  style={{ fontSize:9, padding:"1px 7px", borderRadius:4, border:"1px solid #e5e7eb", background:"#fff", color:"#6b7280", cursor:"pointer" }}>
+                                  ↺ Reset
+                                </button>
+                              </div>
+                              <div style={{ display:"flex", gap:6 }}>
+                                {YEARS.map((yr, yi) => {
+                                  const gp    = glide[yi] ?? 0;
+                                  const savYr = annualSav * gp;
+                                  return (
+                                    <div key={yi} style={{ flex:1, textAlign:"center" }}>
+                                      <div style={{ fontSize:9, color:"#9ca3af", marginBottom:3 }}>FY{String(yr).slice(2)}</div>
+                                      <div style={{ display:"flex", alignItems:"center", justifyContent:"center", gap:1 }}>
+                                        <InlineNumInput
+                                          value={Math.round(gp * 1000) / 10}
+                                          onChange={e => updateGlidepath(init.id, yi, parseFloat(e.target.value) || 0)}
+                                          step={1}
+                                          style={{ width:"100%", textAlign:"center",
+                                            background: gp > 0 ? `${color}12` : "#f9fafb",
+                                            borderColor: gp > 0 ? `${color}50` : "#e5e7eb",
+                                            color: gp > 0 ? color : "#9ca3af",
+                                            fontWeight: gp > 0 ? 700 : 400 }}
+                                        />
+                                        <span style={{ fontSize:9, color:"#9ca3af" }}>%</span>
+                                      </div>
+                                      <div style={{ height:4, borderRadius:2, background:gp>0?color:"#e5e7eb", opacity:0.4+gp*0.6, margin:"3px 0" }} />
+                                      <div style={{ fontSize:8, color:gp>0?color:"#d1d5db", fontWeight:600 }}>
+                                        {gp > 0 ? fmtM(savYr) : "—"}
+                                      </div>
+                                    </div>
+                                  );
+                                })}
+                              </div>
+                            </div>
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })}
+
+                  {/* Pillar footer */}
+                  <div style={{ background:light, padding:"10px 18px", borderTop:`1px solid ${color}20`, display:"flex", justifyContent:"space-between", alignItems:"center", flexWrap:"wrap", gap:8 }}>
+                    <div style={{ fontSize:11, color:"#6b7280" }}>
+                      <strong style={{ color }}>{PILLAR_LABEL[pillar]}</strong> annual savings pool: {fmtM(pool)}
+                      &nbsp;·&nbsp;5-yr savings (glidepath): <strong>{fmtM(YEARS.reduce((s,_,yi)=>s+(pillarAnnual[pillar][yi]??0),0)*1e6)}</strong>
+                      &nbsp;·&nbsp;Client target/yr: <strong style={{ color:"#dc2626" }}>{fmtM(CLIENT_PILLAR_TARGET[pillar]*1e6)}</strong>
+                    </div>
+                    <div style={{ display:"flex", gap:6 }}>
+                      <button onClick={e => { e.stopPropagation(); inits.forEach(i => setUserPcts(p => ({ ...p, [i.id]: i.maxPct }))); }}
+                        style={{ fontSize:10, padding:"3px 8px", borderRadius:5, border:`1px solid ${color}40`, background:"#fff", color, fontWeight:700, cursor:"pointer" }}>→ Max</button>
+                      <button onClick={e => { e.stopPropagation(); inits.forEach(i => setUserPcts(p => ({ ...p, [i.id]: i.minPct }))); }}
+                        style={{ fontSize:10, padding:"3px 8px", borderRadius:5, border:`1px solid ${color}40`, background:"#fff", color, fontWeight:700, cursor:"pointer" }}>→ Min</button>
+                    </div>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        )}
+
+        {/* ══ TAB: TIMING & DELAYS ════════════════════════════ */}
+        {tab === "timing" && (
+          <div style={{ paddingTop:18 }}>
+            <div style={{ background:"#fff", borderRadius:8, padding:"12px 16px", marginBottom:16, border:"1px solid #e5e7eb", fontSize:12 }}>
+              <strong>Timing adjustment:</strong> Shift each pillar's glidepath forward by 0–2 years to model delivery delays.
+              The savings pool is unchanged; only <em>when</em> savings are realised shifts right. Savings pushed beyond FY31 are excluded from the 5-year window.
+            </div>
+            <div style={{ display:"grid", gridTemplateColumns:"repeat(2,1fr)", gap:14, marginBottom:16 }}>
+              {PILLARS.map(pillar => {
+                const color = PILLAR_COLORS[pillar];
+                const light = PILLAR_LIGHT[pillar];
+                const d     = delay[pillar];
+
+                const withDelayByYear = YEARS.map((_, yi) =>
+                  SOURCE_INITIATIVES.filter(i => i.pillar === pillar && active[i.id])
+                    .reduce((sum, i) => {
+                      const gi = yi - d;
+                      const gp = gi >= 0 && gi < initGlidepath[i.id].length ? (initGlidepath[i.id][gi] ?? 0) : 0;
+                      return sum + (initAddressable[i.id] / 1e6) * userPcts[i.id] * gp;
+                    }, 0)
+                );
+                const captured5yr = withDelayByYear.reduce((s,v) => s+v, 0);
+                const noDelay5yr  = YEARS.reduce((s, _, yi) =>
+                  s + SOURCE_INITIATIVES.filter(i => i.pillar === pillar && active[i.id])
+                    .reduce((sum, i) => sum + (initAddressable[i.id]/1e6) * userPcts[i.id] * (initGlidepath[i.id][yi]??0), 0)
+                , 0);
+                const maxYearVal = Math.max(...withDelayByYear, 0.01);
+
+                return (
+                  <div key={pillar} style={{ background:"#fff", borderRadius:12, border:`1.5px solid ${color}30`, overflow:"hidden", boxShadow:"0 1px 4px rgba(0,0,0,.05)" }}>
+                    <div style={{ background:light, padding:"12px 16px", borderBottom:`1px solid ${color}20` }}>
+                      <div style={{ display:"flex", justifyContent:"space-between", alignItems:"center" }}>
+                        <span style={{ background:color, color:"#fff", fontSize:11, fontWeight:800, padding:"3px 9px", borderRadius:5 }}>
+                          {PILLAR_LABEL[pillar].toUpperCase()}
+                        </span>
+                        <div style={{ textAlign:"right" }}>
+                          <div style={{ fontSize:9, color:"#9ca3af" }}>Annual savings pool</div>
+                          <div style={{ fontSize:16, fontWeight:900, color }}>{fmtM(pillarPool[pillar])}</div>
+                        </div>
+                      </div>
+                    </div>
+                    <div style={{ padding:"16px 18px" }}>
+                      <div style={{ marginBottom:14 }}>
+                        <div style={{ fontSize:11, fontWeight:700, marginBottom:8, color:"#374151" }}>
+                          Timing Delay: <span style={{ color, fontSize:14 }}>{d === 0 ? "No delay (on schedule)" : `+${d} year${d>1?"s":""}`}</span>
+                        </div>
+                        <div style={{ display:"flex", gap:8 }}>
+                          {[0,1,2].map(v => (
+                            <button key={v} onClick={() => setDelay(prev => ({ ...prev, [pillar]: v }))}
+                              style={{ flex:1, padding:"8px 4px", borderRadius:7, border:`2px solid ${d===v?color:"#e5e7eb"}`,
+                                background:d===v?color:"#fff", color:d===v?"#fff":"#6b7280",
+                                fontWeight:d===v?800:500, fontSize:12, cursor:"pointer" }}>
+                              {v===0?"On Schedule":`+${v}yr`}
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+                      <div style={{ fontSize:10, fontWeight:700, color:"#6b7280", marginBottom:6 }}>
+                        Annual savings with {d > 0 ? `+${d}yr delay` : "no delay"}
+                        {d > 0 && noDelay5yr > 0 && captured5yr < noDelay5yr * 0.99 && (
+                          <span style={{ color:"#dc2626", marginLeft:6 }}>
+                            ({(((noDelay5yr-captured5yr)/noDelay5yr)*100).toFixed(0)}% pushed beyond FY31)
+                          </span>
+                        )}
+                      </div>
+                      <div style={{ display:"flex", gap:4 }}>
+                        {withDelayByYear.map((val, i) => {
+                          const barH = val > 0 ? Math.max(6, (val / maxYearVal) * 40) : 0;
+                          return (
+                            <div key={i} style={{ flex:1, textAlign:"center" }}>
+                              <div style={{ fontSize:9, color:"#9ca3af", marginBottom:3 }}>FY{String(YEARS[i]).slice(2)}</div>
+                              <div style={{ height:40, display:"flex", alignItems:"flex-end", justifyContent:"center" }}>
+                                <div style={{ width:"80%", height:`${barH}px`, background:val>0?color:"#f3f4f6", borderRadius:"3px 3px 0 0" }} />
+                              </div>
+                              <div style={{ fontSize:9, fontWeight:700, color:val>0?color:"#d1d5db", marginTop:3 }}>
+                                {val > 0.01 ? fmtM(val * 1e6) : "—"}
+                              </div>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+
+            {/* Timing impact table */}
+            <div style={{ background:"#fff", borderRadius:10, padding:"16px 18px", border:"1px solid #e5e7eb" }}>
+              <h3 style={{ margin:"0 0 12px", fontSize:14, fontWeight:800 }}>Impact of Timing Settings on FY27–FY31 5-Year Window</h3>
+              <table style={{ width:"100%", borderCollapse:"collapse", fontSize:12 }}>
+                <thead>
+                  <tr style={{ background:"#f8fafc" }}>
+                    {["Pillar","Delay","No-Delay 5-Yr","With-Delay 5-Yr","Savings Lost","Client 5-Yr Target"].map(h => (
+                      <th key={h} style={{ padding:"7px 10px", textAlign:h==="Pillar"?"left":"center", color:"#6b7280", fontWeight:600, borderBottom:"1px solid #e5e7eb", fontSize:11 }}>{h}</th>
+                    ))}
+                  </tr>
+                </thead>
+                <tbody>
+                  {PILLARS.map(pillar => {
+                    const d = delay[pillar];
+                    const noDelay = YEARS.reduce((s, _, yi) =>
+                      s + SOURCE_INITIATIVES.filter(i => i.pillar===pillar && active[i.id])
+                        .reduce((sum,i) => sum + (initAddressable[i.id]/1e6)*userPcts[i.id]*(initGlidepath[i.id][yi]??0), 0)
+                    , 0);
+                    const withDelay = YEARS.reduce((s, _, yi) =>
+                      s + SOURCE_INITIATIVES.filter(i => i.pillar===pillar && active[i.id])
+                        .reduce((sum, i) => {
+                          const gi=yi-d; const gp=gi>=0&&gi<initGlidepath[i.id].length?(initGlidepath[i.id][gi]??0):0;
+                          return sum+(initAddressable[i.id]/1e6)*userPcts[i.id]*gp;
+                        }, 0)
+                    , 0);
+                    const lost = noDelay - withDelay;
+                    const tgt5 = CLIENT_PILLAR_TARGET[pillar] * 5;
+                    return (
+                      <tr key={pillar} style={{ borderBottom:"1px solid #f3f4f6" }}>
+                        <td style={{ padding:"7px 10px", fontWeight:700 }}>
+                          <span style={{ display:"inline-block", width:8, height:8, background:PILLAR_COLORS[pillar], borderRadius:2, marginRight:5 }} />
+                          {PILLAR_LABEL[pillar]}
+                        </td>
+                        <td style={{ textAlign:"center", padding:"7px 10px", fontWeight:700, color:d>0?"#dc2626":"#047857" }}>{d===0?"On schedule":`+${d}yr`}</td>
+                        <td style={{ textAlign:"center", padding:"7px 10px", fontWeight:600 }}>{fmtM(noDelay*1e6)}</td>
+                        <td style={{ textAlign:"center", padding:"7px 10px", fontWeight:700, color:withDelay>=tgt5?"#047857":"#dc2626" }}>{fmtM(withDelay*1e6)}</td>
+                        <td style={{ textAlign:"center", padding:"7px 10px", fontWeight:700, color:lost>0.01?"#dc2626":"#047857" }}>{lost>0.01?`-${fmtM(lost*1e6)}`:"—"}</td>
+                        <td style={{ textAlign:"center", padding:"7px 10px", color:"#dc2626", fontWeight:600 }}>{fmtM(tgt5*1e6)}</td>
+                      </tr>
+                    );
+                  })}
+                  <tr style={{ background:"#f8fafc", borderTop:"2px solid #e5e7eb" }}>
+                    <td colSpan={2} style={{ padding:"8px 10px", fontWeight:800 }}>TOTAL</td>
+                    {(() => {
+                      const nd = PILLARS.reduce((s, p) => s + YEARS.reduce((a,_,yi) =>
+                        a + SOURCE_INITIATIVES.filter(i=>i.pillar===p&&active[i.id]).reduce((sum,i)=>sum+(initAddressable[i.id]/1e6)*userPcts[i.id]*(initGlidepath[i.id][yi]??0),0), 0), 0);
+                      const wd = PILLARS.reduce((s, p) => {
+                        const d=delay[p];
+                        return s + YEARS.reduce((a,_,yi) => a + SOURCE_INITIATIVES.filter(i=>i.pillar===p&&active[i.id]).reduce((sum,i)=>{const gi=yi-d;const gp=gi>=0&&gi<initGlidepath[i.id].length?(initGlidepath[i.id][gi]??0):0;return sum+(initAddressable[i.id]/1e6)*userPcts[i.id]*gp;},0), 0);
+                      }, 0);
+                      const lost=nd-wd;
+                      return [
+                        <td key="nd" style={{ textAlign:"center", padding:"8px 10px", fontWeight:800, color:nd>=125?"#047857":"#dc2626" }}>{fmtM(nd*1e6)}</td>,
+                        <td key="wd" style={{ textAlign:"center", padding:"8px 10px", fontWeight:800, color:wd>=125?"#047857":"#dc2626" }}>{fmtM(wd*1e6)}</td>,
+                        <td key="ls" style={{ textAlign:"center", padding:"8px 10px", fontWeight:800, color:lost>0.01?"#dc2626":"#047857" }}>{lost>0.01?`-${fmtM(lost*1e6)}`:"—"}</td>,
+                        <td key="tg" style={{ textAlign:"center", padding:"8px 10px", fontWeight:800, color:"#dc2626" }}>$125M</td>,
+                      ];
+                    })()}
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+          </div>
+        )}
+
+        {/* ══ TAB: GAP SOLVER ═════════════════════════════════ */}
+        {tab === "solver" && (
+          <div style={{ paddingTop:18 }}>
+            <div style={{ background:"#fff", borderRadius:8, padding:"12px 16px", marginBottom:16, border:"1px solid #e5e7eb", fontSize:12, display:"flex", justifyContent:"space-between", alignItems:"center", flexWrap:"wrap", gap:10 }}>
+              <div>
+                <strong>Gap-to-Target Solver</strong> — automatically raises initiative % reductions (proportionally, up to their max) until each below-target year reaches $25M.
+                Use the solver to find the minimum % increase needed, then review and adjust manually in the <em>Edit Initiatives</em> tab.
+              </div>
+              <div style={{ display:"flex", gap:8, flexShrink:0 }}>
+                <button onClick={handleSolve} style={{
+                  background:"#007A33", color:"#fff", border:"none", borderRadius:7,
+                  padding:"9px 18px", fontSize:13, fontWeight:800, cursor:"pointer",
+                  boxShadow:"0 2px 8px rgba(0,122,51,.3)" }}>
+                  ↑ Solve to $25M/yr
+                </button>
+                <button onClick={setAllToMax} style={{
+                  background:"#fff", color:"#2e7d32", border:"1px solid #2e7d3240",
+                  borderRadius:7, padding:"9px 14px", fontSize:12, fontWeight:700, cursor:"pointer" }}>
+                  ↑ Max All
+                </button>
+              </div>
+            </div>
+
+            {/* Year status cards */}
+            <div style={{ display:"grid", gridTemplateColumns:"repeat(5,1fr)", gap:10, marginBottom:20 }}>
+              {YEARS.map((yr, yi) => {
+                const sav  = annualTotal[yi];
+                const gap  = CLIENT_ANNUAL_TARGET - sav;
+                const ok   = gap <= 0;
+                const pct  = Math.min(100, (sav / CLIENT_ANNUAL_TARGET) * 100);
+                return (
+                  <div key={yr} style={{ background:"#fff", borderRadius:10, padding:"14px 14px 10px",
+                    border:`2px solid ${ok?"#bbf7d0":"#fecaca"}`, boxShadow:"0 1px 4px rgba(0,0,0,.06)" }}>
+                    <div style={{ fontSize:11, fontWeight:700, color:"#6b7280", marginBottom:4 }}>FY{String(yr).slice(2)}</div>
+                    <div style={{ fontSize:22, fontWeight:900, color:ok?"#047857":"#dc2626", lineHeight:1.1 }}>
+                      {fmtM(sav * 1e6)}
+                    </div>
+                    <div style={{ fontSize:10, color:ok?"#047857":"#dc2626", fontWeight:600, marginBottom:8 }}>
+                      {ok ? `+${fmtM(Math.abs(gap)*1e6)} above` : `▼ ${fmtM(gap*1e6)} gap`}
+                    </div>
+                    <div style={{ height:6, background:"#f3f4f6", borderRadius:3, overflow:"hidden" }}>
+                      <div style={{ height:"100%", width:`${pct}%`, background:ok?"#22c55e":"#f87171", borderRadius:3, transition:"width .3s" }} />
+                    </div>
+                    <div style={{ fontSize:9, color:"#9ca3af", marginTop:4 }}>
+                      {pct.toFixed(0)}% of $25M target
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+
+            {/* Success state */}
+            {gapYears === 0 && (
+              <div style={{ background:"#f0fdf4", border:"2px solid #22c55e", borderRadius:10, padding:"16px 20px", marginBottom:18, textAlign:"center" }}>
+                <div style={{ fontSize:22, marginBottom:4 }}>🎉</div>
+                <div style={{ fontWeight:800, fontSize:15, color:"#047857" }}>All 5 years meet or exceed the $25M annual target!</div>
+                <div style={{ fontSize:12, color:"#16a34a", marginTop:4 }}>5-year total: {fmtM(total5yr*1e6)} vs. $125M goal · Variance: {total5yr>=125?"+":""}{fmtM((total5yr-125)*1e6)}</div>
+              </div>
+            )}
+
+            {/* Per-year initiative leverage tables for below-target years */}
+            {YEARS.map((yr, yi) => {
+              const sav = annualTotal[yi];
+              const gap = CLIENT_ANNUAL_TARGET - sav;
+              if (gap <= 0) return null;
+
+              const rows = SOURCE_INITIATIVES
+                .filter(i => active[i.id])
+                .map(i => {
+                  const d  = delay[i.pillar] ?? 0;
+                  const gi = yi - d;
+                  const gp = gi >= 0 && gi < initGlidepath[i.id].length ? (initGlidepath[i.id][gi] ?? 0) : 0;
+                  const currentSav = (initAddressable[i.id]/1e6) * userPcts[i.id] * gp;
+                  const maxSav     = (initAddressable[i.id]/1e6) * i.maxPct * gp;
+                  const headroom   = maxSav - currentSav;
+                  return { ...i, gp, currentSav, maxSav, headroom };
+                })
+                .filter(r => r.gp > 0)
+                .sort((a, b) => b.headroom - a.headroom);
+
+              const totalHeadroom = rows.reduce((s, r) => s + r.headroom, 0);
+
+              return (
+                <div key={yr} style={{ background:"#fff", borderRadius:10, border:"1.5px solid #fecaca", marginBottom:14, overflow:"hidden" }}>
+                  <div style={{ background:"#fef2f2", padding:"10px 16px", display:"flex", justifyContent:"space-between", alignItems:"center", borderBottom:"1px solid #fecaca" }}>
+                    <div>
+                      <span style={{ fontWeight:800, fontSize:14, color:"#dc2626" }}>FY{String(yr).slice(2)} · Gap: {fmtM(gap*1e6)}</span>
+                      <span style={{ fontSize:11, color:"#6b7280", marginLeft:10 }}>
+                        Available headroom: <strong style={{ color:totalHeadroom>=gap?"#047857":"#dc2626" }}>{fmtM(totalHeadroom*1e6)}</strong>
+                        {totalHeadroom >= gap
+                          ? " ✓ solver can close this gap"
+                          : " ⚠ insufficient headroom at max % — consider glidepath or addressable changes"}
+                      </span>
+                    </div>
+                    <div style={{ fontSize:11, fontWeight:600, color:"#dc2626" }}>
+                      Current: {fmtM(sav*1e6)} · Target: $25M
+                    </div>
+                  </div>
+                  <div style={{ overflowX:"auto" }}>
+                    <table style={{ width:"100%", borderCollapse:"collapse", fontSize:11 }}>
+                      <thead>
+                        <tr style={{ background:"#fafafa" }}>
+                          {["Initiative","Pillar","Glidepath%","Current%","Max%","Current Sav.","Max Sav.","Headroom"].map(h => (
+                            <th key={h} style={{ padding:"5px 9px", textAlign:h==="Initiative"||h==="Pillar"?"left":"center", color:"#6b7280", fontWeight:600, borderBottom:"1px solid #f3f4f6", whiteSpace:"nowrap", fontSize:10 }}>{h}</th>
+                          ))}
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {rows.slice(0, 8).map(r => (
+                          <tr key={r.id} style={{ borderBottom:"1px solid #f9fafb" }}>
+                            <td style={{ padding:"5px 9px", fontWeight:600 }}>{r.name}</td>
+                            <td style={{ padding:"5px 9px" }}>
+                              <span style={{ display:"inline-block", width:7, height:7, background:PILLAR_COLORS[r.pillar], borderRadius:2, marginRight:4 }} />
+                              {PILLAR_LABEL[r.pillar]}
+                            </td>
+                            <td style={{ textAlign:"center", padding:"5px 9px", color:r.gp>0?"#374151":"#d1d5db" }}>{(r.gp*100).toFixed(0)}%</td>
+                            <td style={{ textAlign:"center", padding:"5px 9px" }}>{pctFmt(userPcts[r.id])}</td>
+                            <td style={{ textAlign:"center", padding:"5px 9px", color:"#047857" }}>{pctFmt(r.maxPct)}</td>
+                            <td style={{ textAlign:"center", padding:"5px 9px" }}>{fmtM(r.currentSav*1e6)}</td>
+                            <td style={{ textAlign:"center", padding:"5px 9px", color:"#047857", fontWeight:700 }}>{fmtM(r.maxSav*1e6)}</td>
+                            <td style={{ textAlign:"center", padding:"5px 9px", fontWeight:800, color:r.headroom>0?"#2e7d32":"#9ca3af" }}>
+                              {r.headroom > 0.001 ? `+${fmtM(r.headroom*1e6)}` : "—"}
+                            </td>
+                          </tr>
+                        ))}
+                        {rows.length > 8 && (
+                          <tr>
+                            <td colSpan={8} style={{ textAlign:"center", padding:"5px", fontSize:10, color:"#9ca3af" }}>
+                              +{rows.length - 8} more initiatives with glidepath exposure this year
+                            </td>
+                          </tr>
+                        )}
+                      </tbody>
+                    </table>
+                  </div>
+                </div>
+              );
+            })}
+
+            {gapYears === 0 && (
+              <div style={{ fontSize:12, color:"#6b7280", textAlign:"center", marginTop:8 }}>
+                No below-target years to display. Use the Edit tab to explore other scenarios.
+              </div>
+            )}
+          </div>
+        )}
+
+        {/* ══ TAB: SCENARIOS ══════════════════════════════════ */}
+        {tab === "scenarios" && (
+          <div style={{ paddingTop:18 }}>
+            {Object.keys(scenarios).length === 0 ? (
+              <div style={{ background:"#fff", borderRadius:10, padding:"48px 32px", textAlign:"center", border:"1px solid #e5e7eb" }}>
+                <div style={{ fontSize:32, marginBottom:12 }}>📋</div>
+                <div style={{ fontWeight:800, fontSize:15, color:"#374151", marginBottom:6 }}>No saved scenarios yet</div>
+                <div style={{ fontSize:12, color:"#6b7280", marginBottom:18, maxWidth:400, margin:"0 auto 18px" }}>
+                  Adjust % reductions, glidepaths, or addressable spend, then click <strong>💾 Save Scenario</strong> to snapshot the current state for comparison.
+                </div>
+                <button onClick={() => setShowSavePanel(true)} style={{
+                  background:"#007A33", color:"#fff", border:"none", borderRadius:7,
+                  padding:"10px 20px", fontSize:13, fontWeight:700, cursor:"pointer" }}>
+                  💾 Save current state
+                </button>
+              </div>
+            ) : (
+              <>
+                <div style={{ background:"#fff", borderRadius:8, padding:"10px 16px", marginBottom:14, border:"1px solid #e5e7eb", fontSize:12, display:"flex", justifyContent:"space-between", alignItems:"center" }}>
+                  <span>
+                    <strong>{Object.keys(scenarios).length}</strong> saved scenario{Object.keys(scenarios).length !== 1 ? "s" : ""} ·
+                    Pin up to 2 for comparison in the Charts tab summary table.
+                    &nbsp;{pinnedScenarios.length > 0 && <span style={{ color:"#7c3aed", fontWeight:700 }}>{pinnedScenarios.length} pinned</span>}
+                  </span>
+                  <button onClick={() => setShowSavePanel(true)} style={{
+                    background:"#007A33", color:"#fff", border:"none", borderRadius:6,
+                    padding:"6px 14px", fontSize:11, fontWeight:700, cursor:"pointer" }}>
+                    💾 Save current
+                  </button>
+                </div>
+
+                {/* Scenario cards */}
+                <div style={{ display:"flex", flexDirection:"column", gap:10, marginBottom:20 }}>
+                  {Object.values(scenarios).sort((a,b) => parseInt(b.key)-parseInt(a.key)).map((sc) => {
+                    const isPinned = pinnedScenarios.includes(sc.key);
+                    const pinIdx   = pinnedScenarios.indexOf(sc.key);
+                    const dotColor = isPinned ? SCENARIO_COLORS[pinIdx] : "#d1d5db";
+                    return (
+                      <div key={sc.key} style={{ background:"#fff", borderRadius:10, border:`1.5px solid ${isPinned?dotColor:"#e5e7eb"}`, padding:"14px 18px", boxShadow:"0 1px 4px rgba(0,0,0,.05)" }}>
+                        <div style={{ display:"flex", justifyContent:"space-between", alignItems:"flex-start", marginBottom:10 }}>
+                          <div style={{ display:"flex", alignItems:"center", gap:10 }}>
+                            <div style={{ width:14, height:14, borderRadius:"50%", background:dotColor, flexShrink:0 }} />
+                            <div>
+                              <div style={{ fontWeight:800, fontSize:14, color:"#1f2937" }}>{sc.name}</div>
+                              <div style={{ fontSize:10, color:"#9ca3af" }}>Saved {sc.savedAt}</div>
+                            </div>
+                          </div>
+                          <div style={{ display:"flex", gap:8, alignItems:"center" }}>
+                            <button onClick={() => togglePin(sc.key)} style={{
+                              background:isPinned?`${dotColor}15`:"#f3f4f6",
+                              color:isPinned?dotColor:"#6b7280",
+                              border:`1px solid ${isPinned?dotColor:"#e5e7eb"}`,
+                              borderRadius:6, padding:"5px 10px", fontSize:11, fontWeight:700, cursor:"pointer" }}>
+                              {isPinned ? "📌 Pinned" : "📌 Pin"}
+                            </button>
+                            <button onClick={() => loadScenario(sc)} style={{
+                              background:"#f0fdf4", color:"#007A33", border:"1px solid #007A3340",
+                              borderRadius:6, padding:"5px 10px", fontSize:11, fontWeight:700, cursor:"pointer" }}>
+                              ↩ Load
+                            </button>
+                            <button onClick={() => deleteScenario(sc.key)} style={{
+                              background:"#fff", color:"#dc2626", border:"1px solid #fecaca",
+                              borderRadius:6, padding:"5px 8px", fontSize:11, cursor:"pointer" }}>
+                              ✕
+                            </button>
+                          </div>
+                        </div>
+
+                        {/* KPI summary */}
+                        <div style={{ display:"flex", gap:10, marginBottom:10, flexWrap:"wrap" }}>
+                          {[
+                            { label:"5-Yr Total", value:fmtM(sc.total5yr*1e6), ok:sc.total5yr>=125 },
+                            { label:"vs. $125M Goal", value:`${sc.total5yr>=125?"+":""}${fmtM((sc.total5yr-125)*1e6)}`, ok:sc.total5yr>=125 },
+                            { label:"Years on Target", value:`${sc.yearsOnTarget}/5`, ok:sc.yearsOnTarget===5 },
+                          ].map((k, ki) => (
+                            <div key={ki} style={{ background:k.ok?"#f0fdf4":"#fef2f2", borderRadius:7, padding:"8px 12px", minWidth:100 }}>
+                              <div style={{ fontSize:9, color:"#9ca3af", fontWeight:600, textTransform:"uppercase" }}>{k.label}</div>
+                              <div style={{ fontSize:16, fontWeight:900, color:k.ok?"#047857":"#dc2626" }}>{k.value}</div>
+                            </div>
+                          ))}
+                        </div>
+
+                        {/* Annual breakdown */}
+                        <div style={{ display:"flex", gap:4 }}>
+                          {sc.annuals.map((v, yi) => {
+                            const ok  = v >= CLIENT_ANNUAL_TARGET;
+                            const pct = Math.min(100, (v / CLIENT_ANNUAL_TARGET) * 100);
+                            return (
+                              <div key={yi} style={{ flex:1, textAlign:"center", background:ok?"#f0fdf4":"#fef2f2", borderRadius:6, padding:"6px 4px" }}>
+                                <div style={{ fontSize:9, color:"#9ca3af" }}>FY{String(YEARS[yi]).slice(2)}</div>
+                                <div style={{ fontSize:12, fontWeight:800, color:ok?"#047857":"#dc2626" }}>{fmtM(v*1e6)}</div>
+                                <div style={{ height:3, background:"#e5e7eb", borderRadius:2, margin:"3px 4px 0" }}>
+                                  <div style={{ height:"100%", width:`${pct}%`, background:ok?"#22c55e":"#f87171", borderRadius:2 }} />
+                                </div>
+                              </div>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+
+                {/* Comparison table (shown when 2+ scenarios exist) */}
+                {Object.keys(scenarios).length >= 2 && (
+                  <div style={{ background:"#fff", borderRadius:10, padding:"16px 18px", border:"1px solid #e5e7eb" }}>
+                    <h3 style={{ margin:"0 0 12px", fontSize:14, fontWeight:800 }}>Scenario Comparison</h3>
+                    <div style={{ overflowX:"auto" }}>
+                      <table style={{ width:"100%", borderCollapse:"collapse", fontSize:11 }}>
+                        <thead>
+                          <tr style={{ background:"#f8fafc" }}>
+                            <th style={{ textAlign:"left", padding:"6px 10px", color:"#6b7280", fontWeight:600, borderBottom:"1px solid #e5e7eb" }}>Scenario</th>
+                            {YEARS.map(yr => (
+                              <th key={yr} style={{ textAlign:"center", padding:"6px 10px", color:"#6b7280", fontWeight:600, borderBottom:"1px solid #e5e7eb" }}>FY{String(yr).slice(2)}</th>
+                            ))}
+                            <th style={{ textAlign:"center", padding:"6px 10px", color:"#6b7280", fontWeight:600, borderBottom:"1px solid #e5e7eb" }}>5-Yr</th>
+                            <th style={{ textAlign:"center", padding:"6px 10px", color:"#6b7280", fontWeight:600, borderBottom:"1px solid #e5e7eb" }}>Yrs ≥ $25M</th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {/* Current state row */}
+                          <tr style={{ background:"#f0fdf4", borderBottom:"2px solid #e5e7eb" }}>
+                            <td style={{ padding:"6px 10px", fontWeight:700, color:"#007A33" }}>
+                              ● Current State
+                            </td>
+                            {annualTotal.map((v, yi) => (
+                              <td key={yi} style={{ textAlign:"center", padding:"6px 10px", fontWeight:700, color:v>=CLIENT_ANNUAL_TARGET?"#047857":"#dc2626" }}>
+                                {fmtM(v*1e6)}
+                              </td>
+                            ))}
+                            <td style={{ textAlign:"center", padding:"6px 10px", fontWeight:800, color:total5yr>=125?"#047857":"#dc2626" }}>{fmtM(total5yr*1e6)}</td>
+                            <td style={{ textAlign:"center", padding:"6px 10px", fontWeight:800, color:yearsOnTarget===5?"#047857":"#dc2626" }}>{yearsOnTarget}/5</td>
+                          </tr>
+                          {/* Saved scenario rows */}
+                          {Object.values(scenarios).sort((a,b) => parseInt(b.key)-parseInt(a.key)).map((sc, si) => {
+                            const isPinned = pinnedScenarios.includes(sc.key);
+                            const dot      = isPinned ? SCENARIO_COLORS[pinnedScenarios.indexOf(sc.key)] : SCENARIO_COLORS[si % SCENARIO_COLORS.length];
+                            return (
+                              <tr key={sc.key} style={{ borderBottom:"1px solid #f3f4f6" }}>
+                                <td style={{ padding:"6px 10px", fontWeight:600 }}>
+                                  <span style={{ display:"inline-block", width:9, height:9, background:dot, borderRadius:"50%", marginRight:5 }} />
+                                  {sc.name}
+                                  {isPinned && <span style={{ fontSize:9, color:"#9ca3af", marginLeft:4 }}>📌</span>}
+                                </td>
+                                {sc.annuals.map((v, yi) => (
+                                  <td key={yi} style={{ textAlign:"center", padding:"6px 10px", fontWeight:600, color:v>=CLIENT_ANNUAL_TARGET?"#047857":"#dc2626" }}>
+                                    {fmtM(v*1e6)}
+                                  </td>
+                                ))}
+                                <td style={{ textAlign:"center", padding:"6px 10px", fontWeight:800, color:sc.total5yr>=125?"#047857":"#dc2626" }}>{fmtM(sc.total5yr*1e6)}</td>
+                                <td style={{ textAlign:"center", padding:"6px 10px", fontWeight:800, color:sc.yearsOnTarget===5?"#047857":"#dc2626" }}>{sc.yearsOnTarget}/5</td>
+                              </tr>
+                            );
+                          })}
+                          {/* Target row */}
+                          <tr style={{ background:"#fff9f9", borderTop:"2px solid #e5e7eb" }}>
+                            <td style={{ padding:"6px 10px", fontWeight:700, color:"#dc2626" }}>— Client Target</td>
+                            {YEARS.map((_, yi) => (
+                              <td key={yi} style={{ textAlign:"center", padding:"6px 10px", fontWeight:700, color:"#dc2626" }}>$25M</td>
+                            ))}
+                            <td style={{ textAlign:"center", padding:"6px 10px", fontWeight:800, color:"#dc2626" }}>$125M</td>
+                            <td style={{ textAlign:"center", padding:"6px 10px", fontWeight:700, color:"#dc2626" }}>5/5</td>
+                          </tr>
+                        </tbody>
+                      </table>
+                    </div>
+                  </div>
+                )}
+              </>
+            )}
+          </div>
+        )}
+
+        {/* Hidden file input for import */}
+        <input
+          ref={importInputRef}
+          type="file"
+          accept=".json"
+          style={{ display:"none" }}
+          onChange={handleImport}
+        />
+
+        {/* Export modal overlay */}
+        {exportJson && (
+          <div style={{ position:"fixed", inset:0, background:"rgba(0,0,0,.5)", zIndex:200,
+            display:"flex", alignItems:"center", justifyContent:"center", padding:24 }}
+            onClick={() => setExportJson(null)}>
+            <div style={{ background:"#fff", borderRadius:12, padding:24, width:"100%", maxWidth:620,
+              boxShadow:"0 20px 60px rgba(0,0,0,.25)", maxHeight:"80vh", display:"flex", flexDirection:"column" }}
+              onClick={e => e.stopPropagation()}>
+              <div style={{ display:"flex", justifyContent:"space-between", alignItems:"center", marginBottom:12 }}>
+                <div>
+                  <div style={{ fontWeight:800, fontSize:15, color:"#1f2937" }}>Export — Copy & Save as .json</div>
+                  <div style={{ fontSize:11, color:"#6b7280", marginTop:2 }}>
+                    Copy the text below and save it as <code style={{ background:"#f3f4f6", padding:"1px 5px", borderRadius:3 }}>glidepath-export.json</code>
+                  </div>
+                </div>
+                <button onClick={() => setExportJson(null)} style={{ background:"#f3f4f6", border:"none",
+                  borderRadius:6, padding:"6px 10px", fontSize:13, cursor:"pointer", color:"#6b7280" }}>✕</button>
+              </div>
+              <textarea
+                readOnly
+                value={exportJson}
+                style={{ flex:1, minHeight:260, fontFamily:"monospace", fontSize:10, border:"1px solid #e5e7eb",
+                  borderRadius:6, padding:10, resize:"none", background:"#f8fafc", color:"#374151",
+                  outline:"none", overflowY:"auto" }}
+                onFocus={e => e.target.select()}
+              />
+              <div style={{ display:"flex", gap:8, marginTop:12 }}>
+                <button
+                  onClick={() => {
+                    navigator.clipboard.writeText(exportJson).then(() => {
+                      setExportCopied(true);
+                      setTimeout(() => setExportCopied(false), 2500);
+                    });
+                  }}
+                  style={{ flex:1, background: exportCopied ? "#047857" : "#1d4ed8",
+                    color:"#fff", border:"none", borderRadius:7, padding:"9px",
+                    fontSize:12, fontWeight:700, cursor:"pointer", transition:"background .2s" }}>
+                  {exportCopied ? "✓ Copied!" : "📋 Copy to Clipboard"}
+                </button>
+                <button onClick={() => setExportJson(null)} style={{ background:"#f3f4f6", color:"#6b7280",
+                  border:"none", borderRadius:7, padding:"9px 16px", fontSize:12, cursor:"pointer" }}>
+                  Close
+                </button>
+              </div>
+              <div style={{ fontSize:10, color:"#9ca3af", marginTop:8, textAlign:"center" }}>
+                {Object.keys(scenarios).length} scenario{Object.keys(scenarios).length !== 1 ? "s" : ""} included · Use ⬆ Import to reload this file
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* Footer */}
+        <div style={{ marginTop:24, paddingTop:12, borderTop:"1px solid #e5e7eb", display:"flex", justifyContent:"space-between", fontSize:10, color:"#9ca3af", flexWrap:"wrap", gap:8 }}>
+          <span><strong style={{ color:"#374151" }}>CBRE</strong> · Project Orion · Savings = Addressable Spend × % Reduction × Glidepath · Baselines are annual, non-compounding</span>
+          <span>© 2026 CBRE · Confidential · Internal Use Only</span>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+
+const root = ReactDOM.createRoot(document.getElementById('root'));
+root.render(React.createElement(SavingsGlidepath));
+</script>
+</body>
+</html>
